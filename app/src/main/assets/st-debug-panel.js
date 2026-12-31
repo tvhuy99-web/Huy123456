@@ -1292,9 +1292,10 @@
             const groupBody = node('div', undefined, 'st-db-group-body');
             groupBody.id = 'st-db-group-body-' + key;
             groupEl.append(groupBody);
-            groupEl.addEventListener('toggle', () => {
-                state.openGroups[key] = groupEl.open;
-                if (groupEl.open) {
+            const syncGroupOpen = (nextOpen) => {
+                groupEl.open = nextOpen;
+                state.openGroups[key] = nextOpen;
+                if (nextOpen) {
                     for (const [otherKey, otherEl] of groupEls.entries()) {
                         if (otherKey !== key && otherEl.open) {
                             otherEl.open = false;
@@ -1307,6 +1308,10 @@
                 } else {
                     groupBody.replaceChildren();
                 }
+            };
+            groupSummary.addEventListener('click', event => {
+                event.preventDefault();
+                syncGroupOpen(!groupEl.open);
             });
             groupEls.set(key, groupEl);
             bodyContainer.append(groupEl);
