@@ -76,6 +76,7 @@
     let rootEl = null;
     let providerSelectEl = null;
     let profileSelectEl = null;
+    let importFileInputEl = null;
     let fieldsCardEl = null;
     let loadModelsBtn = null;
     let modelFieldWrap = null;
@@ -84,14 +85,11 @@
     let testModelBtn = null;
     let statusEl = null;
     let applyBtn = null;
-    let rawToggleBar = null;
 
-    let showReverseProxy = false;
-    let rawNativeView = false;
-    let lastRawNativeView = null;
     let testingNow = false;
     let refreshTimer = null;
     let statusOverride = null;
+    let lastRenderedKey = '';
 
     function getEl(id) {
         return document.getElementById(id);
@@ -172,36 +170,22 @@
         }
     }
 
-    function getActiveMainApi() {
-        return getEl('main_api')?.value || 'openai';
-    }
-
     function getActiveChatSource() {
         return getEl('chat_completion_source')?.value || 'openai';
     }
 
     function findActiveNativeModelSelect() {
-        const mainApi = getActiveMainApi();
-        if (mainApi === 'openai') {
-            const src = getActiveChatSource();
-            const sel = MODEL_SELECT_MAP[src];
-            if (sel) {
-                const el = document.querySelector(sel);
-                if (el) return el;
-            }
-            return getEl('model_openai_select') || null;
+        const src = getActiveChatSource();
+        const sel = MODEL_SELECT_MAP[src];
+        if (sel) {
+            const el = document.querySelector(sel);
+            if (el) return el;
         }
-        if (mainApi === 'novel') return getEl('model_novel_select');
-        if (mainApi === 'koboldhorde') return getEl('horde_model');
-        return null;
+        return getEl('model_openai_select') || null;
     }
 
     function findActiveConnectButton() {
-        const mainApi = getActiveMainApi();
-        if (mainApi === 'openai') return getEl('api_button_openai');
-        if (mainApi === 'textgenerationwebui') return getEl('api_button_textgenerationwebui');
-        if (mainApi === 'novel') return getEl('api_button_novel');
-        return getEl('api_button') || getEl('api_button_openai');
+        return getEl('api_button_openai') || getEl('api_button');
     }
 
     function getConnectionState() {
@@ -293,63 +277,22 @@
         if (!fieldsCardEl) return;
         fieldsCardEl.textContent = '';
 
-        const mainApi = getActiveMainApi();
-        if (mainApi === 'openai') {
-            const source = getActiveChatSource();
-            const specs = PROVIDER_EXTRA_FIELDS[source];
-            if (specs) {
-                specs.forEach(spec => {
-                    const node = buildBoundField(spec);
-                    if (node) fieldsCardEl.appendChild(node);
-                });
-            } else {
-                const providerName = selectedOptionText(getEl('chat_completion_source')) || source;
-                const keyField = buildBoundField({
-                    id: 'api_key_' + source,
-                    label: 'API Key (' + providerName + ')',
-                    type: 'password',
-                    placeholder: 'Nhập API Key...',
-                });
-                if (keyField) fieldsCardEl.appendChild(keyField);
-            }
-
-            const proxyUrlNative = getEl('openai_reverse_proxy');
-            const hasProxyValue = Boolean(proxyUrlNative && proxyUrlNative.value.trim());
-            if (source !== 'custom' && (showReverseProxy || hasProxyValue)) {
-                const proxyUrlField = buildBoundField({
-                    id: 'openai_reverse_proxy',
-                    label: 'Reverse Proxy URL',
-                    type: 'url',
-                    placeholder: 'https://your-proxy.example/v1',
-                });
-                const proxyKeyField = buildBoundField({
-                    id: 'openai_proxy_access_key',
-                    label: 'Reverse Proxy Password / Key',
-                    type: 'password',
-                    placeholder: 'Tùy chọn',
-                });
-                if (proxyUrlField) fieldsCardEl.appendChild(proxyUrlField);
-                if (proxyKeyField) fieldsCardEl.appendChild(proxyKeyField);
-            }
-        } else if (mainApi === 'textgenerationwebui') {
-            const specs = [
-                { id: 'textgenerationwebui_api_type', label: 'Loại máy chủ Text Completion', type: 'select' },
-                { id: 'textgenerationwebui_api_url_text', label: 'Địa chỉ máy chủ (Server URL)', type: 'url', placeholder: 'http://127.0.0.1:5000' },
-                { id: 'api_key_ooba', label: 'API Key (nếu có)', type: 'password', placeholder: 'Tùy chọn' },
-            ];
+        const source = getActiveChatSource();
+        const specs = PROVIDER_EXTRA_FIELDS[source];
+        if (specs) {
             specs.forEach(spec => {
                 const node = buildBoundField(spec);
                 if (node) fieldsCardEl.appendChild(node);
             });
-        } else if (mainApi === 'novel') {
-            const node = buildBoundField({ id: 'api_key_novel', label: 'NovelAI API Key', type: 'password', placeholder: 'Nhập NovelAI API Key...' });
-            if (node) fieldsCardEl.appendChild(node);
-        } else if (mainApi === 'koboldhorde') {
-            const node = buildBoundField({ id: 'horde_api_key', label: 'AI Horde API Key', type: 'password', placeholder: '0000000000' });
-            if (node) fieldsCardEl.appendChild(node);
         } else {
-            const node = buildBoundField({ id: 'api_url_text', label: 'API URL', type: 'url', placeholder: 'http://127.0.0.1:5001/api' });
-            if (node) fieldsCardEl.appendChild(node);
+            const providerName = selectedOptionText(getEl('chat_completion_source')) || source;
+            const keyField = buildBoundField({
+                id: 'api_key_' + source,
+                label: 'API Key (' + providerName + ')',
+                type: 'password',
+                placeholder: 'Nhập API Key...',
+            });
+            if (keyField) fieldsCardEl.appendChild(keyField);
         }
 
         setHidden(fieldsCardEl, fieldsCardEl.childElementCount === 0);
@@ -379,33 +322,17 @@
         });
     }
 
-    let lastRenderedKey = '';
-
     function refreshAll(forceRebuild = false) {
         const block = getEl('rm_api_block');
         if (!block || !rootEl) return;
 
-        if (lastRawNativeView !== rawNativeView) {
-            lastRawNativeView = rawNativeView;
-            block.classList.toggle('st-as-active', !rawNativeView);
-            setHidden(rawToggleBar, !rawNativeView);
-            Array.from(rootEl.children).forEach(ch => {
-                if (ch !== rawToggleBar) setHidden(ch, rawNativeView);
-            });
+        if (!block.classList.contains('st-as-active')) {
+            block.classList.add('st-as-active');
         }
-        if (rawNativeView) return;
 
-        const mainApi = getActiveMainApi();
         const sourceSelect = getEl('chat_completion_source');
         if (providerSelectEl && sourceSelect) {
-            if (mainApi === 'openai') {
-                setHidden(providerSelectEl, false);
-                syncSelectOptions(providerSelectEl, sourceSelect);
-            } else {
-                const mainApiSelect = getEl('main_api');
-                setHidden(providerSelectEl, false);
-                if (mainApiSelect) syncSelectOptions(providerSelectEl, mainApiSelect);
-            }
+            syncSelectOptions(providerSelectEl, sourceSelect);
         }
 
         const profileNative = getEl('connection_profiles');
@@ -418,7 +345,7 @@
             }
         }
 
-        const renderKey = mainApi + '|' + getActiveChatSource() + '|' + String(showReverseProxy);
+        const renderKey = getActiveChatSource();
         if (forceRebuild || renderKey !== lastRenderedKey) {
             lastRenderedKey = renderKey;
             renderProviderFields();
@@ -512,6 +439,114 @@
             setTimeout(poll, 250);
         };
         setTimeout(poll, 350);
+    }
+
+    function getStContext() {
+        try {
+            return window.SillyTavern?.getContext?.() || null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function getConnectionProfilesList() {
+        const ctx = getStContext();
+        const list = ctx?.extensionSettings?.connectionManager?.profiles;
+        return Array.isArray(list) ? list : [];
+    }
+
+    function exportProfilesJson() {
+        const profiles = getConnectionProfilesList();
+        if (!profiles.length) {
+            setStatus('err', 'Chưa có cấu hình kết nối nào để xuất.', true);
+            return;
+        }
+        const payload = JSON.stringify({ version: 1, profiles }, null, 2);
+        try {
+            const blob = new Blob([payload], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'sillytavern-connection-profiles.json';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 2000);
+            setStatus('ok', 'Đã xuất ' + profiles.length + ' cấu hình kết nối ra tệp JSON.', true);
+        } catch (err) {
+            setStatus('err', 'Không thể xuất cấu hình: ' + (err?.message || String(err)), true);
+        }
+    }
+
+    function handleImportProfilesFile(event) {
+        const file = event?.target?.files?.[0];
+        if (!file) return;
+        event.target.value = '';
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                const parsed = JSON.parse(String(reader.result || ''));
+                const incoming = Array.isArray(parsed)
+                    ? parsed
+                    : (Array.isArray(parsed?.profiles) ? parsed.profiles : (parsed && typeof parsed === 'object' && parsed.name ? [parsed] : []));
+                if (!incoming.length) {
+                    setStatus('err', 'Tệp JSON không chứa danh sách cấu hình kết nối hợp lệ.', true);
+                    return;
+                }
+                const ctx = getStContext();
+                if (!ctx?.extensionSettings) {
+                    setStatus('err', 'Chưa tải xong SillyTavern để nhập cấu hình.', true);
+                    return;
+                }
+                if (!ctx.extensionSettings.connectionManager) {
+                    ctx.extensionSettings.connectionManager = { profiles: [], selectedProfile: null };
+                }
+                if (!Array.isArray(ctx.extensionSettings.connectionManager.profiles)) {
+                    ctx.extensionSettings.connectionManager.profiles = [];
+                }
+                const target = ctx.extensionSettings.connectionManager.profiles;
+                let count = 0;
+                incoming.forEach(item => {
+                    if (!item || typeof item !== 'object' || !item.name) return;
+                    const clone = Object.assign({}, item);
+                    if (!clone.id) {
+                        clone.id = (window.crypto?.randomUUID?.() || ('prof-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)));
+                    }
+                    const idx = target.findIndex(p => p.id === clone.id || p.name === clone.name);
+                    if (idx >= 0) target[idx] = clone;
+                    else target.push(clone);
+                    count++;
+                });
+                if (!count) {
+                    setStatus('err', 'Không có cấu hình hợp lệ nào trong tệp JSON.', true);
+                    return;
+                }
+                if (typeof ctx.saveSettingsDebounced === 'function') {
+                    ctx.saveSettingsDebounced();
+                }
+                const nativeProf = getEl('connection_profiles');
+                if (nativeProf) {
+                    const currentVal = nativeProf.value;
+                    nativeProf.innerHTML = '';
+                    const noneOpt = document.createElement('option');
+                    noneOpt.value = '';
+                    noneOpt.textContent = '<None>';
+                    nativeProf.appendChild(noneOpt);
+                    target.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).forEach(p => {
+                        const opt = document.createElement('option');
+                        opt.value = p.id;
+                        opt.textContent = p.name;
+                        nativeProf.appendChild(opt);
+                    });
+                    nativeProf.value = currentVal;
+                }
+                refreshAll(false);
+                setStatus('ok', 'Đã nhập ' + count + ' cấu hình kết nối từ JSON.', true);
+            } catch (err) {
+                setStatus('err', 'Lỗi đọc tệp JSON: ' + (err?.message || String(err)), true);
+            }
+        };
+        reader.readAsText(file);
     }
 
     function openDialog(buildFn) {
@@ -609,27 +644,30 @@
         });
     }
 
-    function openApiTypeDialog() {
-        const mainApiSelect = getEl('main_api');
-        if (!mainApiSelect) return;
+    function openPostProcessingDialog() {
+        const selectEl = getEl('custom_prompt_post_processing');
+        if (!selectEl) {
+            setStatus('err', 'Không tìm thấy mục Hậu xử lý lời nhắc.', true);
+            return;
+        }
         openDialog((dialog, close) => {
             const title = document.createElement('h3');
-            title.textContent = 'Chọn loại API chính';
+            title.textContent = 'Hậu xử lý lời nhắc (Prompt Post-Processing)';
             dialog.appendChild(title);
 
             const list = document.createElement('div');
             list.className = 'st-as-list';
-            Array.from(mainApiSelect.options || []).forEach(opt => {
+            Array.from(selectEl.options || []).forEach(opt => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.textContent = (opt.textContent || opt.value).trim();
-                if (opt.value === mainApiSelect.value) {
+                btn.textContent = (opt.textContent || opt.value || 'Mặc định').trim();
+                if (opt.value === selectEl.value) {
                     btn.setAttribute('aria-current', 'true');
                 }
                 btn.addEventListener('click', () => {
-                    applyNativeValue(mainApiSelect, opt.value);
+                    applyNativeValue(selectEl, opt.value);
+                    setStatus('ok', 'Đã đặt hậu xử lý lời nhắc: ' + btn.textContent, true);
                     close();
-                    refreshAll(true);
                 });
                 list.appendChild(btn);
             });
@@ -647,7 +685,7 @@
     function openOptionsMenu() {
         openDialog((dialog, close) => {
             const title = document.createElement('h3');
-            title.textContent = 'Tùy chọn thiết lập API';
+            title.textContent = 'Tùy chọn khác';
             dialog.appendChild(title);
 
             const list = document.createElement('div');
@@ -665,27 +703,55 @@
                 list.appendChild(btn);
             };
 
-            const createProfile = getEl('connection_profile_create');
-            const updateProfile = getEl('connection_profile_update');
-            const deleteProfile = getEl('connection_profile_delete');
+            const profileNative = getEl('connection_profiles');
+            const hasSelectedProfile = Boolean(profileNative && profileNative.value);
 
-            if (createProfile) addItem('Lưu thành cấu hình mới', () => triggerNativeClick(createProfile));
-            if (updateProfile) addItem('Cập nhật cấu hình đang chọn', () => triggerNativeClick(updateProfile));
-            if (deleteProfile) addItem('Xóa cấu hình đang chọn', () => triggerNativeClick(deleteProfile));
+            const createProfile = getEl('create_connection_profile');
+            const updateProfile = getEl('update_connection_profile');
+            const editProfile = getEl('edit_connection_profile');
+            const reloadProfile = getEl('reload_connection_profile');
+            const deleteProfile = getEl('delete_connection_profile');
 
-            if (getActiveMainApi() === 'openai' && getActiveChatSource() !== 'custom') {
-                addItem('Reverse Proxy: ' + (showReverseProxy ? 'Đang hiện' : 'Đang ẩn'), () => {
-                    showReverseProxy = !showReverseProxy;
-                    refreshAll(true);
+            if (createProfile) {
+                addItem('Lưu thành cấu hình mới', () => {
+                    triggerNativeClick(createProfile);
+                    setTimeout(() => refreshAll(false), 600);
                 });
             }
+            if (updateProfile) {
+                addItem('Cập nhật cấu hình đang chọn', () => {
+                    triggerNativeClick(updateProfile);
+                    setTimeout(() => refreshAll(false), 600);
+                }, !hasSelectedProfile);
+            }
+            if (editProfile) {
+                addItem('Sửa / Đổi tên cấu hình', () => {
+                    triggerNativeClick(editProfile);
+                    setTimeout(() => refreshAll(false), 600);
+                }, !hasSelectedProfile);
+            }
+            if (reloadProfile) {
+                addItem('Tải lại cấu hình', () => {
+                    triggerNativeClick(reloadProfile);
+                    setTimeout(() => refreshAll(true), 600);
+                }, !hasSelectedProfile);
+            }
 
-            const mainApiLabel = selectedOptionText(getEl('main_api')) || 'Chat Completion';
-            addItem('Loại API chính: ' + mainApiLabel, openApiTypeDialog);
-            addItem('Mở giao diện SillyTavern gốc (nâng cao)', () => {
-                rawNativeView = true;
-                refreshAll(false);
-            });
+            addItem('Nhập cấu hình (JSON)', () => importFileInputEl?.click());
+            addItem('Xuất cấu hình (JSON)', exportProfilesJson, getConnectionProfilesList().length === 0);
+
+            if (deleteProfile) {
+                addItem('Xóa cấu hình đang chọn', () => {
+                    triggerNativeClick(deleteProfile);
+                    setTimeout(() => refreshAll(false), 600);
+                }, !hasSelectedProfile);
+            }
+
+            const postProc = getEl('custom_prompt_post_processing');
+            if (postProc) {
+                const currentPostProc = selectedOptionText(postProc) || 'None';
+                addItem('Hậu xử lý lời nhắc: ' + currentPostProc, openPostProcessingDialog);
+            }
 
             dialog.appendChild(list);
 
@@ -700,9 +766,7 @@
 
     function ensureChatCompletionDefault() {
         const mainApi = getEl('main_api');
-        const onlineInd = getEl('online_status_indicator');
-        const connected = Boolean(onlineInd?.classList.contains('online'));
-        if (mainApi && mainApi.value === 'textgenerationwebui' && !connected) {
+        if (mainApi && mainApi.value !== 'openai') {
             applyNativeValue(mainApi, 'openai');
         }
     }
@@ -722,22 +786,6 @@
         rootEl.id = ROOT_ID;
         rootEl.setAttribute('aria-label', 'Thiết lập API');
 
-        rawToggleBar = document.createElement('div');
-        rawToggleBar.className = 'st-as-raw-bar';
-        rawToggleBar.hidden = true;
-        const rawNote = document.createElement('span');
-        rawNote.textContent = 'Đang xem giao diện API gốc của SillyTavern';
-        const backCleanBtn = document.createElement('button');
-        backCleanBtn.type = 'button';
-        backCleanBtn.className = 'st-as-primary';
-        backCleanBtn.textContent = 'Quay lại giao diện gọn';
-        backCleanBtn.addEventListener('click', () => {
-            rawNativeView = false;
-            refreshAll(true);
-        });
-        rawToggleBar.append(rawNote, backCleanBtn);
-        rootEl.appendChild(rawToggleBar);
-
         const heading = document.createElement('h2');
         heading.textContent = 'Thiết lập API';
         rootEl.appendChild(heading);
@@ -749,13 +797,9 @@
         providerSelectEl.id = 'st-as-provider';
         providerSelectEl.setAttribute('aria-label', 'Nhà cung cấp API');
         providerSelectEl.addEventListener('change', () => {
-            if (getActiveMainApi() === 'openai') {
-                const src = getEl('chat_completion_source');
-                if (src) applyNativeValue(src, providerSelectEl.value);
-            } else {
-                const mainApi = getEl('main_api');
-                if (mainApi) applyNativeValue(mainApi, providerSelectEl.value);
-            }
+            ensureChatCompletionDefault();
+            const src = getEl('chat_completion_source');
+            if (src) applyNativeValue(src, providerSelectEl.value);
             statusOverride = null;
             refreshAll(true);
         });
@@ -780,6 +824,14 @@
             scheduleRefresh(true);
         });
         rootEl.appendChild(profileSelectEl);
+
+        importFileInputEl = document.createElement('input');
+        importFileInputEl.type = 'file';
+        importFileInputEl.accept = '.json,application/json';
+        importFileInputEl.hidden = true;
+        importFileInputEl.setAttribute('aria-label', 'Nhập tệp cấu hình API JSON');
+        importFileInputEl.addEventListener('change', handleImportProfilesFile);
+        rootEl.appendChild(importFileInputEl);
 
         fieldsCardEl = document.createElement('div');
         fieldsCardEl.className = 'st-as-card';
@@ -849,6 +901,7 @@
         rootEl.appendChild(footer);
 
         block.insertBefore(rootEl, block.firstChild);
+        block.classList.add('st-as-active');
 
         block.addEventListener('change', e => {
             if (e.target && e.target.closest('#' + ROOT_ID)) return;
@@ -868,6 +921,7 @@
         }
 
         refreshAll(true);
+        setTimeout(() => refreshAll(false), 1200);
         return true;
     }
 
