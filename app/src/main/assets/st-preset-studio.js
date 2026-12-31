@@ -415,8 +415,9 @@ const get = id => document.getElementById(id);
             h.append(title);
             header.append(toggle,h);
             article.append(header);
-            const bodyText = String(p.content || '').trim();
-            article.append(make('div', bodyText || 'Lời nhắc này chưa có nội dung.', 'st-ps-content'));
+            const bodyEl = make('div',p.content || '','st-ps-content');
+            if (!String(p.content || '').trim()) bodyEl.textContent = 'Lời nhắc này chưa có nội dung.';
+            article.append(bodyEl);
             if (moving && moving !== id) {
                 const target = make('div','','st-ps-destinations');
                 target.append(action('Đặt trước lời nhắc này',() => place(id,false)));
