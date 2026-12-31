@@ -20,7 +20,7 @@
         counter: 0,
         filter: 'all',
         search: '',
-        logLimit: 15,
+        logLimit: 5,
         turnLimit: 3,
         rawLimit: 3,
         netLimit: 5,
@@ -989,7 +989,7 @@
         for (const [key, label] of choices) {
             const control = button(label, () => {
                 state.filter = key;
-                state.logLimit = 15;
+                state.logLimit = 5;
                 renderGroup('console');
             });
             control.setAttribute('aria-pressed', String(state.filter === key));
