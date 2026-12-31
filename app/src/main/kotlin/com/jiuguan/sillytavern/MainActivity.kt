@@ -74,8 +74,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chatToolbar: LinearLayout
     private lateinit var btnChatBackLobby: Button
     private lateinit var chatActiveCharacter: TextView
-    private lateinit var btnChatNew: Button
-    private lateinit var btnChatHistory: Button
     private lateinit var btnChatQuickSwitch: Button
     private lateinit var panelCharacters: View
     private lateinit var panelLorebooks: View
@@ -158,8 +156,6 @@ class MainActivity : AppCompatActivity() {
         chatToolbar = findViewById(R.id.chat_toolbar)
         btnChatBackLobby = findViewById(R.id.btn_chat_back_lobby)
         chatActiveCharacter = findViewById(R.id.chat_active_character)
-        btnChatNew = findViewById(R.id.btn_chat_new)
-        btnChatHistory = findViewById(R.id.btn_chat_history)
         btnChatQuickSwitch = findViewById(R.id.btn_chat_quick_switch)
         panelCharacters = findViewById(R.id.panel_characters)
         panelLorebooks = findViewById(R.id.panel_lorebooks)
@@ -212,10 +208,6 @@ class MainActivity : AppCompatActivity() {
             onRequestImportChat = { launchNativeImport(NativeImportTarget.CHAT_HISTORY) },
             onOpenChat = { avatar, name, chatFileName, startNew, greetingIndex ->
                 openCharacterInChat(avatar, name, chatFileName, startNew, greetingIndex)
-            },
-            onEditCharacter = { avatar ->
-                selectMainTab(MainTab.CHARACTERS)
-                characterController.reloadCharacters(preferredAvatar = avatar)
             }
         )
     }
@@ -251,12 +243,6 @@ class MainActivity : AppCompatActivity() {
 
         btnChatBackLobby.setOnClickListener {
             showChatLobby(refresh = true)
-        }
-        btnChatNew.setOnClickListener {
-            callBridge("window.__stCardStudioBridge?.startNewChat();")
-        }
-        btnChatHistory.setOnClickListener {
-            callBridge("window.__stCardStudioBridge?.openChatHistory();")
         }
         btnChatQuickSwitch.setOnClickListener {
             if (!webBridgeReady) {

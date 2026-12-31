@@ -119,29 +119,6 @@
                             android:textSize="14sp"
                             android:textStyle="bold" />
 
-                        <Button
-                            android:id="@+id/btn_chat_new"
-                            style="@style/Widget.Material3.Button.TextButton"
-                            android:layout_width="wrap_content"
-                            android:layout_height="40dp"
-                            android:minWidth="0dp"
-                            android:paddingHorizontal="8dp"
-                            android:text="Mới"
-                            android:textAllCaps="false"
-                            android:textColor="@color/cs_accent_sky"
-                            android:contentDescription="Bắt đầu cuộc trò chuyện mới" />
-
-                        <Button
-                            android:id="@+id/btn_chat_history"
-                            style="@style/Widget.Material3.Button.TextButton"
-                            android:layout_width="wrap_content"
-                            android:layout_height="40dp"
-                            android:minWidth="0dp"
-                            android:paddingHorizontal="8dp"
-                            android:text="Lịch sử"
-                            android:textAllCaps="false"
-                            android:textColor="@color/cs_text_primary"
-                            android:contentDescription="Mở lịch sử trò chuyện" />
                     </LinearLayout>
 
                     <Button

@@ -32,8 +32,7 @@ class ChatLobbyController(
     private val api: CardStudioApiClient,
     private val scope: CoroutineScope,
     private val onRequestImportChat: () -> Unit,
-    private val onOpenChat: (avatar: String, name: String, chatFileName: String?, startNew: Boolean, greetingIndex: Int) -> Unit,
-    private val onEditCharacter: (avatar: String) -> Unit
+    private val onOpenChat: (avatar: String, name: String, chatFileName: String?, startNew: Boolean, greetingIndex: Int) -> Unit
 ) {
 
     private data class CharacterLobbySession(
@@ -174,9 +173,6 @@ class ChatLobbyController(
                 confirmDeleteChat(ch, latest)
             })
         }
-        items.add("Chỉnh sửa nhân vật" to {
-            onEditCharacter(ch.avatar)
-        })
 
         AlertDialog.Builder(context)
             .setTitle(ch.name)
@@ -216,8 +212,7 @@ class ChatLobbyController(
     private fun showNewCharacterActions(character: CharacterSummary) {
         val options = arrayOf(
             "Bắt đầu với lời chào mặc định",
-            "Chọn lời chào mở đầu",
-            "Chỉnh sửa nhân vật"
+            "Chọn lời chào mở đầu"
         )
         AlertDialog.Builder(context)
             .setTitle(character.name)
@@ -225,7 +220,6 @@ class ChatLobbyController(
                 when (which) {
                     0 -> onOpenChat(character.avatar, character.name, null, false, 0)
                     1 -> openNewAdventureWithGreetingCheck(character, startNew = false, forceDialog = true)
-                    2 -> onEditCharacter(character.avatar)
                 }
             }
             .setNegativeButton("Đóng", null)
