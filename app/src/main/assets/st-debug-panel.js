@@ -1272,11 +1272,13 @@
             ['network', '8. NETWORK INSPECTOR (CURL)'],
         ];
 
+        const groupEls = new Map();
         for (const [key, titleText] of groups) {
             const groupEl = node('details', undefined, 'st-db-group');
             groupEl.dataset.group = key;
             groupEl.open = Boolean(state.openGroups[key]);
             const groupSummary = node('summary', undefined, 'st-db-group-summary');
+            groupSummary.id = 'st-db-tab-' + key;
             const heading = node('h3', titleText, 'st-db-group-title');
             groupSummary.append(heading);
             groupEl.append(groupSummary);
@@ -1285,9 +1287,21 @@
             groupEl.append(groupBody);
             groupEl.addEventListener('toggle', () => {
                 state.openGroups[key] = groupEl.open;
-                if (groupEl.open) renderGroup(key);
-                else groupBody.replaceChildren();
+                if (groupEl.open) {
+                    for (const [otherKey, otherEl] of groupEls.entries()) {
+                        if (otherKey !== key && otherEl.open) {
+                            otherEl.open = false;
+                            state.openGroups[otherKey] = false;
+                            const otherHost = document.getElementById('st-db-group-body-' + otherKey);
+                            if (otherHost) otherHost.replaceChildren();
+                        }
+                    }
+                    renderGroup(key);
+                } else {
+                    groupBody.replaceChildren();
+                }
             });
+            groupEls.set(key, groupEl);
             bodyContainer.append(groupEl);
         }
 
