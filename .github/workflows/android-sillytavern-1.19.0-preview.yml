@@ -12,7 +12,7 @@ on:
       - feat/card-studio-native-ui
 
 permissions:
-  contents: read
+  contents: write
 
 # The Preview APK is built for in-place upgrades of existing preview installs:
 # a cancelled asset packaging job can take minutes to shut down.
@@ -40,6 +40,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: Set up Gradle 8.5
         uses: gradle/actions/setup-gradle@v4
@@ -59,7 +60,17 @@ jobs:
           node tests/a11y-smoke.mjs
           node tests/preset-studio-smoke.mjs
 
+      - name: Cache Android SDK 34
+        id: cache-android-sdk
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-34
+            ${{ env.ANDROID_HOME }}/build-tools/34.0.0
+          key: android-sdk-34-bt34.0.0-v1
+
       - name: Install Android SDK 34
+        if: steps.cache-android-sdk.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)"
@@ -69,11 +80,26 @@ jobs:
       - name: Install Android asset extraction dependencies
         run: python -m pip install zstandard
 
+      - name: Cache packaged Node.js ARM64 and SillyTavern 1.19.0 bundle
+        id: cache-st-bundle
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libnode.so
+            app/src/main/assets/nodelibs.zip
+            app/src/main/assets/sillytavern.zip
+          key: st-1.19.0-arm64-bundle-${{ hashFiles('scripts/setup_assets.py', 'scripts/verify_upgrade_bundle.py') }}
+
       - name: Download Node.js ARM64 and package SillyTavern 1.19.0
+        if: steps.cache-st-bundle.outputs.cache-hit != 'true'
         timeout-minutes: 55
         run: |
           python scripts/setup_assets.py --st-branch 1.19.0
           python scripts/verify_upgrade_bundle.py
+
+      - name: Verify cached SillyTavern 1.19.0 bundle
+        if: steps.cache-st-bundle.outputs.cache-hit == 'true'
+        run: python scripts/verify_upgrade_bundle.py
 
       - name: Browser-test Preset Studio with real SillyTavern 1.19.0 HTML
         timeout-minutes: 8
@@ -165,3 +191,21 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish official GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="v1.19.0-preview.14"
+          APK="SillyTavern-1.19.0-preview.14-debug.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$APK.sha256" BUILD-INFO.txt --clobber
+            gh release edit "$TAG" --latest --notes-file BUILD-INFO.txt
+          else
+            gh release create "$TAG" "$APK" "$APK.sha256" BUILD-INFO.txt \
+              --title "SillyTavern 1.19.0 Preview 14" \
+              --notes-file BUILD-INFO.txt \
+              --latest
+          fi

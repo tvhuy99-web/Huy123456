@@ -113,7 +113,7 @@
         android:textSize="14sp"
         app:cornerRadius="12dp"
         app:strokeColor="@color/accent"
-        app:layout_constraintBottom_toTopOf="@id/btn_open_termux"
+        app:layout_constraintBottom_toTopOf="@id/btn_check_update"
         app:layout_constraintEnd_toStartOf="@id/btn_import"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/btn_start" />
@@ -131,10 +131,27 @@
         android:textSize="14sp"
         app:cornerRadius="12dp"
         app:strokeColor="@color/accent"
-        app:layout_constraintBottom_toTopOf="@id/btn_open_termux"
+        app:layout_constraintBottom_toTopOf="@id/btn_check_update"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toEndOf="@id/btn_export"
         app:layout_constraintTop_toBottomOf="@id/btn_start" />
+
+    <Button
+        android:id="@+id/btn_check_update"
+        android:contentDescription="Kiểm tra và cập nhật phiên bản mới"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="0dp"
+        android:layout_height="48dp"
+        android:layout_marginTop="12dp"
+        android:text="Cập nhật"
+        android:textColor="@color/accent"
+        android:textSize="14sp"
+        app:cornerRadius="12dp"
+        app:strokeColor="@color/accent"
+        app:layout_constraintBottom_toTopOf="@id/btn_open_termux"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/btn_export" />
 
     <!-- V1 Termux button (hidden in V2 mode) -->
     <Button
@@ -153,7 +170,7 @@
         app:layout_constraintBottom_toTopOf="@id/btn_retry"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/btn_export" />
+        app:layout_constraintTop_toBottomOf="@id/btn_check_update" />
 
     <Button
         android:id="@+id/btn_retry"

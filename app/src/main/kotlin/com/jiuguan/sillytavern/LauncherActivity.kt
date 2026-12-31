@@ -80,6 +80,9 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var btnRetry: Button
     private lateinit var btnExport: Button
     private lateinit var btnImport: Button
+    private lateinit var btnCheckUpdate: Button
+    private var pendingUpdateApk: File? = null
+    private var checkingUpdate = false
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val handler = Handler(Looper.getMainLooper())
@@ -124,6 +127,7 @@ class LauncherActivity : AppCompatActivity() {
         }
         btnExport = findViewById(R.id.btn_export)
         btnImport = findViewById(R.id.btn_import)
+        btnCheckUpdate = findViewById(R.id.btn_check_update)
 
         btnRetry.setOnClickListener {
             if (currentState == State.ERROR) {
@@ -135,6 +139,7 @@ class LauncherActivity : AppCompatActivity() {
         }
         btnExport.setOnClickListener { exportUserData() }
         btnImport.setOnClickListener { pickImportFile() }
+        btnCheckUpdate.setOnClickListener { checkForAppUpdate() }
 
         // Show home screen, don't auto-start
         if (isV2Mode) {
@@ -151,6 +156,11 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val apk = pendingUpdateApk
+        if (apk != null && apk.exists() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+            pendingUpdateApk = null
+            AppUpdater.installApk(this, apk)
+        }
         if (!isV2Mode) {
             serverUrl = prefs.getString("server_url", "http://127.0.0.1:8000")
                 ?: "http://127.0.0.1:8000"
@@ -342,6 +352,84 @@ class LauncherActivity : AppCompatActivity() {
 
     // ========================= Common =========================
 
+    private fun checkForAppUpdate() {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        btnCheckUpdate.isEnabled = false
+        btnCheckUpdate.text = "Đang kiểm tra..."
+        subtitleText.visibility = View.VISIBLE
+        subtitleText.text = "Đang kiểm tra phiên bản mới từ GitHub Releases..."
+        scope.launch {
+            val result = AppUpdater.checkLatestRelease(applicationContext)
+            checkingUpdate = false
+            btnCheckUpdate.isEnabled = true
+            btnCheckUpdate.text = "Cập nhật"
+            result.onSuccess { info ->
+                val current = AppUpdater.currentVersionName(applicationContext)
+                if (!info.isNewer) {
+                    subtitleText.text = "Bạn đang dùng phiên bản mới nhất ($current)."
+                    AlertDialog.Builder(this@LauncherActivity)
+                        .setTitle("Đã là bản mới nhất")
+                        .setMessage("Phiên bản hiện tại: $current\nBản phát hành mới nhất: ${info.tagName}")
+                        .setPositiveButton("Tải lại & cài") { _, _ -> startDownloadAndInstall(info) }
+                        .setNegativeButton("Đóng", null)
+                        .show()
+                } else {
+                    val sizeMb = if (info.apkSizeBytes > 0L) String.format("%.1f MB", info.apkSizeBytes / 1048576.0) else "không rõ dung lượng"
+                    val notes = if (info.releaseNotes.isNotBlank()) "\n\nThay đổi:\n${info.releaseNotes.take(800)}" else ""
+                    subtitleText.text = "Đã có phiên bản mới: ${info.tagName}"
+                    AlertDialog.Builder(this@LauncherActivity)
+                        .setTitle("Có phiên bản mới: ${info.tagName}")
+                        .setMessage("Hiện tại: $current\nMới nhất: ${info.tagName} ($sizeMb)$notes")
+                        .setPositiveButton("Cập nhật ngay") { _, _ -> startDownloadAndInstall(info) }
+                        .setNegativeButton("Để sau", null)
+                        .show()
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Không rõ lỗi"
+                subtitleText.text = msg
+                Toast.makeText(this@LauncherActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun startDownloadAndInstall(release: AppReleaseInfo) {
+        btnCheckUpdate.isEnabled = false
+        btnCheckUpdate.text = "Đang tải..."
+        progressBar.visibility = View.VISIBLE
+        subtitleText.visibility = View.VISIBLE
+        subtitleText.text = "Đang tải ${release.apkName}..."
+        scope.launch {
+            val res = AppUpdater.downloadApk(applicationContext, release) { percent, downloaded, total ->
+                runOnUiThread {
+                    if (percent >= 0) {
+                        btnCheckUpdate.text = "Đang tải $percent%"
+                        subtitleText.text = "Đang tải bản cập nhật: $percent% (${downloaded / 1048576} / ${total / 1048576} MB)"
+                    } else {
+                        subtitleText.text = "Đang tải bản cập nhật: ${downloaded / 1048576} MB"
+                    }
+                }
+            }
+            progressBar.visibility = View.GONE
+            btnCheckUpdate.isEnabled = true
+            btnCheckUpdate.text = "Cập nhật"
+            res.onSuccess { apkFile ->
+                val launched = AppUpdater.installApk(this@LauncherActivity, apkFile)
+                if (!launched) {
+                    pendingUpdateApk = apkFile
+                    subtitleText.text = "Hãy bật quyền cài ứng dụng không rõ nguồn gốc rồi quay lại."
+                    Toast.makeText(this@LauncherActivity, "Hãy cấp quyền cài đặt để tiếp tục cập nhật.", Toast.LENGTH_LONG).show()
+                } else {
+                    subtitleText.text = "Đã mở trình cài đặt bản ${release.tagName}."
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Tải bản cập nhật thất bại."
+                subtitleText.text = msg
+                Toast.makeText(this@LauncherActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun openMain() {
         val intent = Intent(this, MainActivity::class.java)
         intent.putExtra("server_url", serverUrl)
@@ -497,6 +585,7 @@ class LauncherActivity : AppCompatActivity() {
                     btnStart.visibility = View.VISIBLE
                     btnExport.visibility = View.VISIBLE
                     btnImport.visibility = View.VISIBLE
+                    btnCheckUpdate.visibility = View.VISIBLE
                     btnTermux.visibility = View.GONE
                     btnRetry.visibility = View.GONE
                     btnSettings.visibility = View.VISIBLE
@@ -509,6 +598,7 @@ class LauncherActivity : AppCompatActivity() {
                     btnStart.visibility = View.GONE
                     btnExport.visibility = View.GONE
                     btnImport.visibility = View.GONE
+                    btnCheckUpdate.visibility = View.GONE
                     btnTermux.visibility = View.GONE
                     btnRetry.visibility = View.GONE
                     btnSettings.visibility = View.GONE
@@ -521,6 +611,7 @@ class LauncherActivity : AppCompatActivity() {
                     btnStart.visibility = View.GONE
                     btnExport.visibility = View.GONE
                     btnImport.visibility = View.GONE
+                    btnCheckUpdate.visibility = View.GONE
                     btnTermux.visibility = View.GONE
                     btnRetry.visibility = View.GONE
                     btnSettings.visibility = View.GONE
@@ -533,6 +624,7 @@ class LauncherActivity : AppCompatActivity() {
                     btnStart.visibility = View.GONE
                     btnExport.visibility = View.GONE
                     btnImport.visibility = View.GONE
+                    btnCheckUpdate.visibility = View.GONE
                     btnTermux.visibility = View.GONE
                     btnRetry.visibility = View.GONE
                     btnSettings.visibility = View.GONE
@@ -545,6 +637,7 @@ class LauncherActivity : AppCompatActivity() {
                     btnStart.visibility = View.GONE
                     btnExport.visibility = View.GONE
                     btnImport.visibility = View.GONE
+                    btnCheckUpdate.visibility = View.GONE
                     btnTermux.visibility = View.GONE
                     btnRetry.visibility = View.GONE
                     btnSettings.visibility = View.GONE
@@ -559,6 +652,7 @@ class LauncherActivity : AppCompatActivity() {
                     btnSettings.visibility = View.VISIBLE
                     btnExport.visibility = View.VISIBLE
                     btnImport.visibility = View.VISIBLE
+                    btnCheckUpdate.visibility = View.VISIBLE
                     if (isV2Mode) {
                         subtitleText.text = "内置服务启动失败，请重试"
                         btnStart.text = "重新启动"
@@ -579,6 +673,7 @@ class LauncherActivity : AppCompatActivity() {
                     btnStart.visibility = View.VISIBLE
                     btnExport.visibility = View.VISIBLE
                     btnImport.visibility = View.VISIBLE
+                    btnCheckUpdate.visibility = View.VISIBLE
                     btnRetry.visibility = View.VISIBLE
                     btnRetry.text = "Xem nhật ký lỗi"
                     btnRetry.contentDescription = "Xem nhật ký lỗi"
