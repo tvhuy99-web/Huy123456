@@ -1,0 +1,11 @@
+{
+  "display_name": "Ngữ cảnh & Bộ nhớ",
+  "loading_order": 50,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "SillyTavern Card Studio",
+  "version": "1.0.0",
+  "homePage": ""
+}

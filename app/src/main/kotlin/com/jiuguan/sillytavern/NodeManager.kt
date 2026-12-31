@@ -249,6 +249,26 @@ class NodeManager(private val context: Context) {
             |enableCorsProxy: false
             |whitelistMode: false
         """.trimMargin())
+        ensureBundledExtensions()
+    }
+
+    private fun ensureBundledExtensions() {
+        val extRoot = File(stDir, "public/scripts/extensions/third-party")
+        if (!extRoot.exists() && !extRoot.mkdirs()) return
+        val targetDir = File(extRoot, "card-studio-memory")
+        if (!targetDir.exists() && !targetDir.mkdirs()) return
+        val assetFiles = listOf("manifest.json", "index.js", "style.css")
+        for (fileName in assetFiles) {
+            try {
+                context.assets.open("extensions/card-studio-memory/$fileName").use { input ->
+                    File(targetDir, fileName).outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to sync bundled extension file $fileName: ${e.message}")
+            }
+        }
     }
 
     /**
