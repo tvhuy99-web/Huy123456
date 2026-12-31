@@ -411,8 +411,6 @@
         }
 
         const paramLines = [];
-        if (detail.source) paramLines.push('Nhà cung cấp: ' + detail.source);
-        if (detail.model) paramLines.push('Mô hình: ' + detail.model);
         if (detail.temperature != null) paramLines.push('Temperature: ' + detail.temperature);
         if (detail.max_tokens != null) paramLines.push('Max Tokens: ' + detail.max_tokens);
         if (detail.top_p != null) paramLines.push('Top P: ' + detail.top_p);
@@ -782,10 +780,10 @@
         const block = node('section', undefined, 'st-db-section');
         const header = node('div', undefined, 'st-db-section-header');
         const title = node('h4', section.name);
-        if (section.subSections?.length) {
-            title.append(node('span', ' (' + section.subSections.length + ' mục)', 'st-db-badge'));
-        }
         header.append(title);
+        if (section.subSections?.length) {
+            header.append(node('span', '(' + section.subSections.length + ' mục)', 'st-db-badge'));
+        }
         const copyItem = button('Sao chép', () => copy(section.content, 'Đã sao chép ' + section.name));
         copyItem.setAttribute('aria-label', 'Sao chép ' + section.name);
         header.append(copyItem);
