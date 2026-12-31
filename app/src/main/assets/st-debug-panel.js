@@ -43,9 +43,18 @@
     let repaintTimer = null;
     let scriptModulePromise = null;
 
+    function safeUrl(input, base) {
+        try {
+            return new URL(input, base).href;
+        } catch (_) {
+            return '';
+        }
+    }
+
     function getScriptModule() {
         if (!scriptModulePromise) {
-            scriptModulePromise = import(new URL('script.js', document.baseURI).href);
+            const href = safeUrl('script.js', document.baseURI);
+            scriptModulePromise = href ? import(href) : Promise.reject(new Error('no-base-uri'));
         }
         return scriptModulePromise;
     }
@@ -370,7 +379,7 @@
                 ? cut(message.name, 80)
                 : (metaItem?.name || identifierName[metaId] || '');
             const displayName = explicitName
-                ? (explicitName + ' [' + (roleName[role] || role) + ']')
+                ? explicitName
                 : ((roleName[role] || role) + ' #' + roles[role]);
 
             const wiSubs = matchWorldInfoSubSections(text, activatedWI);
@@ -620,7 +629,7 @@
                     timestamp: startedAt,
                     source: cut(source, 30),
                     method,
-                    url: new URL(urlStr, location.href).href,
+                    url: safeUrl(urlStr, location.href) || urlStr,
                     headers: redactHeaders(init?.headers),
                     body: limitText(redactBodyForCurl(bodyText) || '', 120000),
                     status: null,
@@ -643,7 +652,7 @@
                         timestamp: startedAt,
                         source: 'api',
                         method,
-                        url: new URL(urlStr, location.href).href,
+                        url: safeUrl(urlStr, location.href) || urlStr,
                         headers: redactHeaders(init?.headers),
                         body: limitText(redactBodyForCurl(bodyText) || '', 40000),
                         status: response.status,
