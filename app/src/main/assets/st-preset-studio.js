@@ -566,7 +566,19 @@ const get = id => document.getElementById(id);
         get('left-nav-panel')?.classList.toggle('st-ps-drawer-active', on);
         area.classList.toggle('st-ps-show-prompts',on && tab === 'prompts');
         ui.hidden = !on;
-        if (on) {syncPresets();render();}
+        if (on) {
+            const nav = get('left-nav-panel');
+            if (nav) {
+                nav.querySelectorAll('a[href^="http"], a.notes-link, a.topRightInset').forEach(a => {
+                    if (a.closest('#st-preset-studio')) return;
+                    a.hidden = true;
+                    a.setAttribute('aria-hidden', 'true');
+                    a.tabIndex = -1;
+                });
+            }
+            syncPresets();
+            render();
+        }
     }
     source.addEventListener('change',() => setTimeout(active,0));
     // SillyTavern restores the selected API asynchronously. Its jQuery

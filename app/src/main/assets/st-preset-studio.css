@@ -149,3 +149,9 @@
     white-space:pre-wrap;overflow-wrap:anywhere;
     margin:4px 0 10px;max-width:100%;
 }
+
+#left-nav-panel.st-ps-drawer-active a[href^="http"],
+#left-nav-panel.st-ps-drawer-active a.notes-link,
+#left-nav-panel.st-ps-drawer-active a.topRightInset {
+    display:none!important;
+}

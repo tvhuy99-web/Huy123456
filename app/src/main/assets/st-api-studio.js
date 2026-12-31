@@ -3,81 +3,97 @@
     if (window.__stApiStudio) return;
 
     const ROOT_ID = 'st-api-studio';
-    const MODEL_SELECT_CANDIDATES = [
-        '#model_openai_select',
-        '#model_claude_select',
-        '#model_openrouter_select',
-        '#model_google_select',
-        '#model_vertexai_select',
-        '#model_deepseek_select',
-        '#model_mistralai_select',
-        '#model_groq_select',
-        '#model_cohere_select',
-        '#model_perplexity_select',
-        '#model_xai_select',
-        '#model_ai21_select',
-        '#model_aimlapi_select',
-        '#model_nanogpt_select',
-        '#model_moonshot_select',
-        '#model_fireworks_select',
-        '#model_cometapi_select',
-        '#model_azure_openai_select',
-        '#model_electronhub_select',
-        '#model_chutes_select',
-        '#model_siliconflow_select',
-        '#model_zai_select',
-        '#model_pollinations_select',
-        '#model_custom_select',
-    ];
 
-    const CONNECT_BUTTON_CANDIDATES = [
-        '#api_button_openai',
-        '#api_button_textgenerationwebui',
-        '#api_button_novel',
-        '#api_button_horde',
-        '#api_button',
-    ];
+    const MODEL_SELECT_MAP = {
+        openai: '#model_openai_select',
+        claude: '#model_claude_select',
+        openrouter: '#model_openrouter_select',
+        makersuite: '#model_google_select',
+        vertexai: '#model_vertexai_select',
+        deepseek: '#model_deepseek_select',
+        mistralai: '#model_mistralai_select',
+        groq: '#model_groq_select',
+        cohere: '#model_cohere_select',
+        perplexity: '#model_perplexity_select',
+        xai: '#model_xai_select',
+        ai21: '#model_ai21_select',
+        aimlapi: '#model_aimlapi_select',
+        nanogpt: '#model_nanogpt_select',
+        moonshot: '#model_moonshot_select',
+        fireworks: '#model_fireworks_select',
+        cometapi: '#model_cometapi_select',
+        azure_openai: '#azure_openai_model',
+        electronhub: '#model_electronhub_select',
+        chutes: '#model_chutes_select',
+        siliconflow: '#model_siliconflow_select',
+        minimax: '#model_minimax_select',
+        workers_ai: '#model_workers_ai_select',
+        zai: '#model_zai_select',
+        pollinations: '#model_pollinations_select',
+        custom: '#model_custom_select',
+    };
 
-    const LABEL_MAP = {
-        '#main_api': 'Loại API chính',
-        '#chat_completion_source': 'Nhà cung cấp Chat Completion',
-        '#textgenerationwebui_api_type': 'Loại máy chủ Text Completion',
-        '#api_key_openai': 'Khóa API OpenAI',
-        '#api_key_claude': 'Khóa API Claude',
-        '#api_key_makersuite': 'Khóa API Google AI Studio',
-        '#api_key_openrouter': 'Khóa API OpenRouter',
-        '#api_key_deepseek': 'Khóa API DeepSeek',
-        '#api_key_mistralai': 'Khóa API Mistral',
-        '#api_key_groq': 'Khóa API Groq',
-        '#api_key_xai': 'Khóa API xAI',
-        '#api_key_custom': 'Khóa API tùy chỉnh',
-        '#custom_api_url': 'Địa chỉ URL API tùy chỉnh',
-        '#custom_model_id': 'Mã mô hình tùy chỉnh',
-        '#api_button_openai': 'Kết nối Chat Completion',
-        '#api_button_textgenerationwebui': 'Kết nối Text Completion',
-        '#api_button_novel': 'Kết nối NovelAI',
-        '#api_button': 'Kết nối API',
-        '#test_api_button': 'Kiểm tra kết nối API',
-        '#connection_profiles': 'Hồ sơ kết nối',
+    const PROVIDER_EXTRA_FIELDS = {
+        custom: [
+            { id: 'custom_api_url_text', label: 'URL API tùy chỉnh', type: 'url', placeholder: 'https://your-proxy.example/v1' },
+            { id: 'api_key_custom', label: 'API Key / Mật khẩu', type: 'password', placeholder: 'Nhập API Key hoặc mật khẩu Proxy...' },
+            { id: 'custom_model_id', label: 'Mã mô hình tùy chỉnh', type: 'text', placeholder: 'Ví dụ: gemini-2.5-pro hoặc gpt-4o' },
+        ],
+        azure_openai: [
+            { id: 'azure_base_url', label: 'Azure Base URL', type: 'url', placeholder: 'https://your-resource.openai.azure.com' },
+            { id: 'azure_deployment_name', label: 'Tên Deployment', type: 'text', placeholder: 'deployment-name' },
+            { id: 'azure_api_version', label: 'Phiên bản API Azure', type: 'select' },
+            { id: 'api_key_azure_openai', label: 'Azure API Key', type: 'password', placeholder: 'Nhập Azure API Key...' },
+        ],
+        vertexai: [
+            { id: 'vertexai_auth_mode', label: 'Chế độ xác thực Vertex AI', type: 'select' },
+            { id: 'api_key_vertexai', label: 'Vertex AI API Key', type: 'password', placeholder: 'Nhập API Key...' },
+            { id: 'vertexai_express_project_id', label: 'Project ID', type: 'text', placeholder: 'my-gcp-project' },
+            { id: 'vertexai_region', label: 'Khu vực (Region)', type: 'text', placeholder: 'us-central1' },
+        ],
+        workers_ai: [
+            { id: 'workers_ai_account_id', label: 'Cloudflare Account ID', type: 'text', placeholder: 'Nhập Account ID...' },
+            { id: 'api_key_workers_ai', label: 'Cloudflare API Token', type: 'password', placeholder: 'Nhập API Token...' },
+        ],
+        siliconflow: [
+            { id: 'siliconflow_endpoint', label: 'Endpoint SiliconFlow', type: 'select' },
+            { id: 'api_key_siliconflow', label: 'SiliconFlow API Key', type: 'password', placeholder: 'Nhập API Key...' },
+        ],
+        minimax: [
+            { id: 'minimax_endpoint', label: 'Endpoint MiniMax', type: 'select' },
+            { id: 'api_key_minimax', label: 'MiniMax API Key', type: 'password', placeholder: 'Nhập API Key...' },
+        ],
+        pollinations: [
+            { id: 'pollinations_endpoint', label: 'Endpoint Pollinations', type: 'select' },
+            { id: 'api_key_pollinations', label: 'Pollinations API Key', type: 'password', placeholder: 'Nhập API Key...' },
+        ],
+        zai: [
+            { id: 'zai_endpoint', label: 'Endpoint Z.AI', type: 'select' },
+            { id: 'api_key_zai', label: 'Z.AI API Key', type: 'password', placeholder: 'Nhập API Key...' },
+        ],
     };
 
     let rootEl = null;
-    let badgeEl = null;
-    let metaEl = null;
-    let testResultEl = null;
-    let connectBtn = null;
-    let testBtn = null;
-    let modelPickerBtn = null;
-    let profilesBtn = null;
-    let refreshTimer = null;
-    let testingNow = false;
+    let providerSelectEl = null;
+    let profileSelectEl = null;
+    let fieldsCardEl = null;
+    let loadModelsBtn = null;
+    let modelFieldWrap = null;
+    let modelSelectEl = null;
+    let findModelBtn = null;
+    let testModelBtn = null;
+    let statusEl = null;
+    let applyBtn = null;
+    let rawToggleBar = null;
 
-    function isVisible(el) {
-        if (!el || !el.isConnected) return false;
-        const style = window.getComputedStyle(el);
-        if (style.display === 'none' || style.visibility === 'hidden') return false;
-        const rect = el.getBoundingClientRect();
-        return rect.width > 0 || rect.height > 0 || el.offsetParent !== null;
+    let showReverseProxy = false;
+    let rawNativeView = false;
+    let testingNow = false;
+    let refreshTimer = null;
+    let statusOverride = null;
+
+    function getEl(id) {
+        return document.getElementById(id);
     }
 
     function redactSecrets(text) {
@@ -94,179 +110,292 @@
         return opt ? (opt.textContent || opt.value || '').trim() : (selectEl.value || '').trim();
     }
 
-    function findActiveModelControl() {
-        const block = document.getElementById('rm_api_block');
-        if (!block) return null;
+    function applyNativeValue(el, value) {
+        if (!el) return;
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        if (window.jQuery) {
+            try { window.jQuery(el).val(value).trigger('change'); } catch (_) {}
+        }
+    }
 
-        const source = document.getElementById('chat_completion_source')?.value || '';
-        if (source === 'custom') {
-            const customSelect = document.getElementById('model_custom_select');
-            if (customSelect && isVisible(customSelect) && customSelect.options && customSelect.options.length > 0) {
-                return { kind: 'select', el: customSelect, customInput: document.getElementById('custom_model_id') };
+    function triggerNativeClick(el) {
+        if (!el) return false;
+        try { el.click(); } catch (_) {}
+        return true;
+    }
+
+    function syncSelectOptions(target, source, emptyLabel) {
+        if (!target || !source) return;
+        const currentVal = source.value;
+        const frag = document.createDocumentFragment();
+        if (emptyLabel && !Array.from(source.options).some(o => o.value === '')) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = emptyLabel;
+            frag.appendChild(opt);
+        }
+        Array.from(source.options || []).forEach(srcOpt => {
+            const opt = document.createElement('option');
+            opt.value = srcOpt.value;
+            opt.textContent = (srcOpt.textContent || srcOpt.value || '').trim();
+            opt.disabled = srcOpt.disabled;
+            frag.appendChild(opt);
+        });
+        target.replaceChildren(frag);
+        target.value = currentVal;
+    }
+
+    function getActiveMainApi() {
+        return getEl('main_api')?.value || 'openai';
+    }
+
+    function getActiveChatSource() {
+        return getEl('chat_completion_source')?.value || 'openai';
+    }
+
+    function findActiveNativeModelSelect() {
+        const mainApi = getActiveMainApi();
+        if (mainApi === 'openai') {
+            const src = getActiveChatSource();
+            const sel = MODEL_SELECT_MAP[src];
+            if (sel) {
+                const el = document.querySelector(sel);
+                if (el) return el;
             }
-            const customInput = document.getElementById('custom_model_id');
-            if (customInput) {
-                return { kind: 'input', el: customInput, customInput };
-            }
+            return getEl('model_openai_select') || null;
         }
-
-        const directMap = {
-            openai: '#model_openai_select',
-            claude: '#model_claude_select',
-            openrouter: '#model_openrouter_select',
-            makersuite: '#model_google_select',
-            vertexai: '#model_vertexai_select',
-            deepseek: '#model_deepseek_select',
-            mistralai: '#model_mistralai_select',
-            groq: '#model_groq_select',
-            cohere: '#model_cohere_select',
-            perplexity: '#model_perplexity_select',
-            xai: '#model_xai_select',
-            ai21: '#model_ai21_select',
-            aimlapi: '#model_aimlapi_select',
-            nanogpt: '#model_nanogpt_select',
-            moonshot: '#model_moonshot_select',
-            fireworks: '#model_fireworks_select',
-            cometapi: '#model_cometapi_select',
-            azure_openai: '#model_azure_openai_select',
-            electronhub: '#model_electronhub_select',
-            chutes: '#model_chutes_select',
-            siliconflow: '#model_siliconflow_select',
-            zai: '#model_zai_select',
-            pollinations: '#model_pollinations_select',
-        };
-
-        const mappedSelector = directMap[source];
-        if (mappedSelector) {
-            const el = document.querySelector(mappedSelector);
-            if (el && isVisible(el)) return { kind: 'select', el };
-        }
-
-        for (const sel of MODEL_SELECT_CANDIDATES) {
-            const el = document.querySelector(sel);
-            if (el && isVisible(el)) return { kind: 'select', el };
-        }
-
-        const anyVisible = Array.from(block.querySelectorAll('select[id*="model"]'))
-            .find(el => isVisible(el) && el.id !== 'main_api');
-        if (anyVisible) return { kind: 'select', el: anyVisible };
-
-        const customInput = document.getElementById('custom_model_id');
-        if (customInput && isVisible(customInput)) return { kind: 'input', el: customInput, customInput };
+        if (mainApi === 'novel') return getEl('model_novel_select');
+        if (mainApi === 'koboldhorde') return getEl('horde_model');
         return null;
     }
 
     function findActiveConnectButton() {
-        for (const sel of CONNECT_BUTTON_CANDIDATES) {
-            const el = document.querySelector(sel);
-            if (el && isVisible(el)) return el;
-        }
-        const block = document.getElementById('rm_api_block');
-        if (!block) return null;
-        return Array.from(block.querySelectorAll('input[type="button"], button, .menu_button'))
-            .find(el => isVisible(el) && /connect|kết nối/i.test(el.textContent || el.value || '')) || null;
+        const mainApi = getActiveMainApi();
+        if (mainApi === 'openai') return getEl('api_button_openai');
+        if (mainApi === 'textgenerationwebui') return getEl('api_button_textgenerationwebui');
+        if (mainApi === 'novel') return getEl('api_button_novel');
+        return getEl('api_button') || getEl('api_button_openai');
     }
 
     function getConnectionState() {
-        const indicator = document.getElementById('online_status_indicator')
-            || document.querySelector('.online_status_indicator');
-        const statusTextEl = document.getElementById('online_status_text')
-            || document.getElementById('api_status_text');
+        const indicator = getEl('online_status_indicator') || document.querySelector('.online_status_indicator');
+        const statusTextEl = getEl('online_status_text') || getEl('api_status_text');
         const rawText = (statusTextEl?.textContent || '').trim();
         const lower = rawText.toLowerCase();
-
-        let state = 'disconnected';
-        let label = 'Chưa kết nối';
         if (indicator?.classList.contains('online') || (rawText && !/not connected|no connection|chưa kết nối|disconnected|offline/i.test(lower))) {
-            state = 'connected';
-            label = rawText ? ('Đã kết nối: ' + rawText) : 'Đã kết nối';
-        } else if (/connecting|đang kết nối/i.test(lower)) {
-            state = 'connecting';
-            label = 'Đang kết nối...';
+            return { kind: 'ok', text: rawText ? ('Đã kết nối: ' + rawText) : 'Đã kết nối' };
         }
-        return { state, label, rawText };
+        if (/connecting|đang kết nối/i.test(lower)) {
+            return { kind: '', text: 'Đang kết nối...' };
+        }
+        return { kind: '', text: 'Chưa kết nối' };
     }
 
-    function enhanceNativeAccessibility(block) {
-        for (const [selector, ariaLabel] of Object.entries(LABEL_MAP)) {
-            const el = block.querySelector(selector);
-            if (el && !el.getAttribute('aria-label')) {
-                el.setAttribute('aria-label', ariaLabel);
+    function setStatus(kind, text, temporary = false) {
+        if (!statusEl) return;
+        statusOverride = temporary ? { kind, text } : null;
+        statusEl.dataset.kind = kind || '';
+        statusEl.textContent = redactSecrets(text || '');
+    }
+
+    function buildBoundField(spec) {
+        const nativeEl = getEl(spec.id);
+        if (!nativeEl) return null;
+
+        const wrap = document.createElement('div');
+        wrap.className = 'st-as-field';
+
+        const label = document.createElement('label');
+        label.className = 'st-as-label';
+        label.setAttribute('aria-hidden', 'true');
+        label.textContent = spec.label;
+        wrap.appendChild(label);
+
+        if (spec.type === 'select' || nativeEl.tagName === 'SELECT') {
+            const sel = document.createElement('select');
+            sel.setAttribute('aria-label', spec.label);
+            syncSelectOptions(sel, nativeEl);
+            sel.addEventListener('change', () => {
+                applyNativeValue(nativeEl, sel.value);
+                scheduleRefresh();
+            });
+            wrap.appendChild(sel);
+        } else {
+            const inp = document.createElement('input');
+            inp.type = spec.type || 'text';
+            inp.setAttribute('aria-label', spec.label);
+            inp.value = nativeEl.value || '';
+            const nativePh = (nativeEl.getAttribute('placeholder') || '').trim();
+            if (spec.type === 'password' && /saved|stored|đã lưu/i.test(nativePh)) {
+                inp.placeholder = 'Đã lưu khóa (nhập mới để thay đổi)';
+            } else {
+                inp.placeholder = spec.placeholder || nativePh || '';
             }
+            if (spec.type === 'password') {
+                inp.autocomplete = 'off';
+            }
+            inp.addEventListener('input', () => {
+                nativeEl.value = inp.value;
+                nativeEl.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            inp.addEventListener('change', () => {
+                applyNativeValue(nativeEl, inp.value);
+            });
+            wrap.appendChild(inp);
+        }
+        return wrap;
+    }
+
+    function renderProviderFields() {
+        if (!fieldsCardEl) return;
+        fieldsCardEl.textContent = '';
+
+        const mainApi = getActiveMainApi();
+        if (mainApi === 'openai') {
+            const source = getActiveChatSource();
+            const specs = PROVIDER_EXTRA_FIELDS[source];
+            if (specs) {
+                specs.forEach(spec => {
+                    const node = buildBoundField(spec);
+                    if (node) fieldsCardEl.appendChild(node);
+                });
+            } else {
+                const providerName = selectedOptionText(getEl('chat_completion_source')) || source;
+                const keyField = buildBoundField({
+                    id: 'api_key_' + source,
+                    label: 'API Key (' + providerName + ')',
+                    type: 'password',
+                    placeholder: 'Nhập API Key...',
+                });
+                if (keyField) fieldsCardEl.appendChild(keyField);
+            }
+
+            const proxyUrlNative = getEl('openai_reverse_proxy');
+            const hasProxyValue = Boolean(proxyUrlNative && proxyUrlNative.value.trim());
+            if (source !== 'custom' && (showReverseProxy || hasProxyValue)) {
+                const proxyUrlField = buildBoundField({
+                    id: 'openai_reverse_proxy',
+                    label: 'Reverse Proxy URL',
+                    type: 'url',
+                    placeholder: 'https://your-proxy.example/v1',
+                });
+                const proxyKeyField = buildBoundField({
+                    id: 'openai_proxy_access_key',
+                    label: 'Reverse Proxy Password / Key',
+                    type: 'password',
+                    placeholder: 'Tùy chọn',
+                });
+                if (proxyUrlField) fieldsCardEl.appendChild(proxyUrlField);
+                if (proxyKeyField) fieldsCardEl.appendChild(proxyKeyField);
+            }
+        } else if (mainApi === 'textgenerationwebui') {
+            const specs = [
+                { id: 'textgenerationwebui_api_type', label: 'Loại máy chủ Text Completion', type: 'select' },
+                { id: 'textgenerationwebui_api_url_text', label: 'Địa chỉ máy chủ (Server URL)', type: 'url', placeholder: 'http://127.0.0.1:5000' },
+                { id: 'api_key_ooba', label: 'API Key (nếu có)', type: 'password', placeholder: 'Tùy chọn' },
+            ];
+            specs.forEach(spec => {
+                const node = buildBoundField(spec);
+                if (node) fieldsCardEl.appendChild(node);
+            });
+        } else if (mainApi === 'novel') {
+            const node = buildBoundField({ id: 'api_key_novel', label: 'NovelAI API Key', type: 'password', placeholder: 'Nhập NovelAI API Key...' });
+            if (node) fieldsCardEl.appendChild(node);
+        } else if (mainApi === 'koboldhorde') {
+            const node = buildBoundField({ id: 'horde_api_key', label: 'AI Horde API Key', type: 'password', placeholder: '0000000000' });
+            if (node) fieldsCardEl.appendChild(node);
+        } else {
+            const node = buildBoundField({ id: 'api_url_text', label: 'API URL', type: 'url', placeholder: 'http://127.0.0.1:5001/api' });
+            if (node) fieldsCardEl.appendChild(node);
         }
 
-        block.querySelectorAll('h3, h4, .title_restorable, .inline-drawer-header b, .inline-drawer-header strong').forEach(el => {
-            if (el.closest('#' + ROOT_ID)) return;
-            const text = (el.textContent || '').trim();
-            if (!text) return;
-            if (!el.getAttribute('role') && !/^H[1-6]$/.test(el.tagName)) {
-                el.setAttribute('role', 'heading');
-                el.setAttribute('aria-level', '3');
-            }
+        fieldsCardEl.hidden = fieldsCardEl.childElementCount === 0;
+    }
+
+    function syncModelSelect() {
+        const nativeModel = findActiveNativeModelSelect();
+        if (!modelFieldWrap || !modelSelectEl) return;
+        if (!nativeModel) {
+            modelFieldWrap.hidden = true;
+            return;
+        }
+        modelFieldWrap.hidden = false;
+        syncSelectOptions(modelSelectEl, nativeModel);
+        if (findModelBtn) {
+            findModelBtn.hidden = (nativeModel.options?.length || 0) < 2 && getActiveChatSource() !== 'custom';
+        }
+    }
+
+    function hideNativeDocLinks(block) {
+        if (!block) return;
+        block.querySelectorAll('a[href^="http"], a.notes-link, a.topRightInset').forEach(a => {
+            if (a.closest('#' + ROOT_ID)) return;
+            a.hidden = true;
+            a.setAttribute('aria-hidden', 'true');
+            a.tabIndex = -1;
         });
     }
 
-    function refreshSummary() {
-        if (!rootEl || !badgeEl || !metaEl) return;
-        const block = document.getElementById('rm_api_block');
-        if (block) enhanceNativeAccessibility(block);
+    let lastRenderedKey = '';
 
-        const mainApi = document.getElementById('main_api');
-        const apiLabel = selectedOptionText(mainApi) || 'Chưa chọn';
-        const isChatCompletion = mainApi?.value === 'openai';
-        const sourceSelect = document.getElementById('chat_completion_source');
-        const providerLabel = isChatCompletion
-            ? (selectedOptionText(sourceSelect) || 'Chưa chọn')
-            : apiLabel;
+    function refreshAll(forceRebuild = false) {
+        const block = getEl('rm_api_block');
+        if (!block || !rootEl) return;
 
-        const modelCtrl = findActiveModelControl();
-        let modelLabel = 'Chưa chọn';
-        if (modelCtrl?.kind === 'select') {
-            modelLabel = selectedOptionText(modelCtrl.el) || modelCtrl.el.value || 'Chưa chọn';
-        } else if (modelCtrl?.kind === 'input') {
-            modelLabel = (modelCtrl.el.value || '').trim() || 'Chưa nhập mã mô hình';
+        hideNativeDocLinks(block);
+        block.classList.toggle('st-as-active', !rawNativeView);
+        if (rawToggleBar) rawToggleBar.hidden = !rawNativeView;
+        Array.from(rootEl.children).forEach(ch => {
+            if (ch !== rawToggleBar) ch.hidden = rawNativeView;
+        });
+        if (rawNativeView) return;
+
+        const mainApi = getActiveMainApi();
+        const sourceSelect = getEl('chat_completion_source');
+        if (providerSelectEl && sourceSelect) {
+            if (mainApi === 'openai') {
+                providerSelectEl.hidden = false;
+                syncSelectOptions(providerSelectEl, sourceSelect);
+            } else {
+                const mainApiSelect = getEl('main_api');
+                providerSelectEl.hidden = false;
+                if (mainApiSelect) syncSelectOptions(providerSelectEl, mainApiSelect);
+            }
         }
 
-        const conn = getConnectionState();
-        badgeEl.dataset.state = conn.state;
-        badgeEl.textContent = conn.label;
+        const profileNative = getEl('connection_profiles');
+        if (profileSelectEl) {
+            if (profileNative && profileNative.options && profileNative.options.length > 0) {
+                profileSelectEl.hidden = false;
+                syncSelectOptions(profileSelectEl, profileNative, '-- Chọn cấu hình đã lưu --');
+            } else {
+                profileSelectEl.hidden = true;
+            }
+        }
 
-        const profileSelect = document.getElementById('connection_profiles');
-        const profileName = profileSelect ? selectedOptionText(profileSelect) : '';
+        const renderKey = mainApi + '|' + getActiveChatSource() + '|' + String(showReverseProxy);
+        if (forceRebuild || renderKey !== lastRenderedKey) {
+            lastRenderedKey = renderKey;
+            renderProviderFields();
+        }
 
-        metaEl.textContent = '';
-        const lines = [
-            ['Loại API: ', apiLabel],
-            ...(isChatCompletion ? [['Nhà cung cấp: ', providerLabel]] : []),
-            ['Mô hình: ', modelLabel],
-            ...(profileName ? [['Hồ sơ kết nối: ', profileName]] : []),
-        ];
-        lines.forEach(([k, v], idx) => {
-            if (idx > 0) metaEl.appendChild(document.createElement('br'));
-            const strong = document.createElement('strong');
-            strong.textContent = k;
-            metaEl.appendChild(strong);
-            metaEl.appendChild(document.createTextNode(v));
-        });
+        syncModelSelect();
 
-        if (profilesBtn) {
-            profilesBtn.disabled = !profileSelect;
-            profilesBtn.textContent = profileSelect ? 'Hồ sơ kết nối' : 'Hồ sơ (chưa bật)';
+        if (!statusOverride && statusEl) {
+            const conn = getConnectionState();
+            statusEl.dataset.kind = conn.kind;
+            statusEl.textContent = conn.text;
         }
     }
 
-    function scheduleRefresh() {
+    function scheduleRefresh(forceRebuild = false) {
         if (refreshTimer) clearTimeout(refreshTimer);
         refreshTimer = setTimeout(() => {
             refreshTimer = null;
-            refreshSummary();
-        }, 120);
-    }
-
-    function setTestMessage(kind, text) {
-        if (!testResultEl) return;
-        testResultEl.dataset.kind = kind || '';
-        testResultEl.textContent = redactSecrets(text || '');
+            refreshAll(forceRebuild);
+        }, 100);
     }
 
     function readLatestToast() {
@@ -275,54 +404,37 @@
         const last = toasts[toasts.length - 1];
         const title = (last.querySelector('.toast-title')?.textContent || '').trim();
         const msg = (last.querySelector('.toast-message')?.textContent || '').trim();
-        const isError = last.classList.contains('toast-error') || last.classList.contains('toast-warning');
-        const isSuccess = last.classList.contains('toast-success');
         return {
             text: [title, msg].filter(Boolean).join(': '),
-            isError,
-            isSuccess,
+            isError: last.classList.contains('toast-error') || last.classList.contains('toast-warning'),
+            isSuccess: last.classList.contains('toast-success'),
         };
     }
 
-    function triggerNativeClick(el) {
-        if (!el) return false;
-        try { el.click(); } catch (_) {}
-        if (window.jQuery) {
-            try { window.jQuery(el).trigger('click'); } catch (_) {}
-        }
-        return true;
-    }
-
-    function handleConnect() {
+    function handleConnectAndLoadModels() {
         const btn = findActiveConnectButton();
         if (!btn) {
-            setTestMessage('err', 'Không tìm thấy nút Kết nối cho loại API hiện tại. Hãy kiểm tra phần cấu hình bên dưới.');
+            setStatus('err', 'Không tìm thấy nút kết nối API.', true);
             return;
         }
-        badgeEl.dataset.state = 'connecting';
-        badgeEl.textContent = 'Đang kết nối...';
-        setTestMessage('', 'Đang kết nối tới máy chủ API...');
+        setStatus('', 'Đang kết nối và tải danh sách mô hình...', true);
         triggerNativeClick(btn);
-        setTimeout(refreshSummary, 800);
-        setTimeout(refreshSummary, 2200);
+        setTimeout(() => { statusOverride = null; refreshAll(false); }, 900);
+        setTimeout(() => { statusOverride = null; refreshAll(false); }, 2500);
     }
 
-    async function handleTestModel() {
+    function handleTestModel() {
         if (testingNow) return;
-        const nativeTestBtn = document.getElementById('test_api_button');
-        const fallbackConnect = findActiveConnectButton();
-        const targetBtn = (nativeTestBtn && isVisible(nativeTestBtn)) ? nativeTestBtn : fallbackConnect;
+        const targetBtn = getEl('test_api_button') || findActiveConnectButton();
         if (!targetBtn) {
-            setTestMessage('err', 'Không tìm thấy nút kiểm tra hoặc kết nối API khả dụng.');
+            setStatus('err', 'Không tìm thấy nút kiểm tra mô hình.', true);
             return;
         }
-
         testingNow = true;
-        if (testBtn) testBtn.disabled = true;
+        if (testModelBtn) testModelBtn.disabled = true;
         const startedAt = performance.now();
         const beforeToast = readLatestToast()?.text || '';
-        setTestMessage('', 'Đang gửi yêu cầu kiểm tra mô hình...');
-
+        setStatus('', 'Đang gửi yêu cầu kiểm tra mô hình...', true);
         triggerNativeClick(targetBtn);
 
         let settled = false;
@@ -330,10 +442,10 @@
             if (settled) return;
             settled = true;
             testingNow = false;
-            if (testBtn) testBtn.disabled = false;
+            if (testModelBtn) testModelBtn.disabled = false;
             const elapsed = Math.max(1, Math.round(performance.now() - startedAt));
-            setTestMessage(kind, msg + ' (' + elapsed + ' ms)');
-            refreshSummary();
+            setStatus(kind, msg + ' (' + elapsed + ' ms)', true);
+            syncModelSelect();
         };
 
         const startedWall = Date.now();
@@ -352,10 +464,10 @@
             }
             if (Date.now() - startedWall > 15000) {
                 const conn = getConnectionState();
-                if (conn.state === 'connected') {
-                    finish('ok', 'Đã kết nối: ' + (conn.rawText || 'API sẵn sàng'));
+                if (conn.kind === 'ok') {
+                    finish('ok', conn.text);
                 } else {
-                    finish('err', 'Hết thời gian chờ phản hồi kiểm tra. Hãy xem bảng gỡ lỗi (Console/Network) để biết chi tiết.');
+                    finish('err', 'Hết thời gian chờ phản hồi kiểm tra. Hãy kiểm tra khóa API hoặc bảng gỡ lỗi.');
                 }
                 return;
             }
@@ -384,19 +496,11 @@
         return dialog;
     }
 
-    function applySelectValue(selectEl, value) {
-        selectEl.value = value;
-        selectEl.dispatchEvent(new Event('input', { bubbles: true }));
-        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-        if (window.jQuery) {
-            try { window.jQuery(selectEl).val(value).trigger('change'); } catch (_) {}
-        }
-    }
-
     function openModelPicker() {
-        const ctrl = findActiveModelControl();
-        if (!ctrl) {
-            setTestMessage('err', 'Chưa tìm thấy danh sách mô hình cho nhà cung cấp hiện tại. Hãy bấm Kết nối trước để tải danh sách.');
+        const nativeModel = findActiveNativeModelSelect();
+        const customInput = getActiveChatSource() === 'custom' ? getEl('custom_model_id') : null;
+        if (!nativeModel && !customInput) {
+            setStatus('err', 'Chưa có danh sách mô hình. Hãy bấm Kết nối & Tải mô hình trước.', true);
             return;
         }
 
@@ -405,47 +509,14 @@
             title.textContent = 'Tìm và chọn mô hình';
             dialog.appendChild(title);
 
-            if (ctrl.kind === 'input' || ctrl.customInput) {
-                const customInputEl = ctrl.customInput || ctrl.el;
-                const manualLabel = document.createElement('div');
-                manualLabel.className = 'st-as-count';
-                manualLabel.textContent = 'Nhập trực tiếp mã mô hình tùy chỉnh:';
-                dialog.appendChild(manualLabel);
-
-                const manualBox = document.createElement('input');
-                manualBox.type = 'text';
-                manualBox.className = 'st-as-input';
-                manualBox.value = customInputEl.value || '';
-                manualBox.placeholder = 'Ví dụ: gemini-2.5-pro hoặc gpt-4o';
-                manualBox.setAttribute('aria-label', 'Mã mô hình tùy chỉnh');
-                dialog.appendChild(manualBox);
-
-                const applyManualBtn = document.createElement('button');
-                applyManualBtn.type = 'button';
-                applyManualBtn.className = 'st-as-primary';
-                applyManualBtn.textContent = 'Áp dụng mã mô hình này';
-                applyManualBtn.style.width = '100%';
-                applyManualBtn.style.marginBottom = '12px';
-                applyManualBtn.addEventListener('click', () => {
-                    customInputEl.value = manualBox.value.trim();
-                    customInputEl.dispatchEvent(new Event('input', { bubbles: true }));
-                    customInputEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    setTestMessage('ok', 'Đã đặt mô hình tùy chỉnh: ' + (customInputEl.value || '(trống)'));
-                    refreshSummary();
-                    close();
-                });
-                dialog.appendChild(applyManualBtn);
-            }
-
-            if (ctrl.kind === 'select') {
-                const allOptions = Array.from(ctrl.el.options || []).map(opt => ({
+            if (nativeModel) {
+                const allOptions = Array.from(nativeModel.options || []).map(opt => ({
                     value: opt.value,
                     label: (opt.textContent || opt.value || '').trim(),
                 }));
 
                 const searchInput = document.createElement('input');
                 searchInput.type = 'search';
-                searchInput.className = 'st-as-input';
                 searchInput.placeholder = 'Lọc theo tên hoặc mã mô hình...';
                 searchInput.setAttribute('aria-label', 'Tìm kiếm mô hình');
                 dialog.appendChild(searchInput);
@@ -465,7 +536,7 @@
                         : allOptions;
                     const visible = matches.slice(0, 80);
                     countEl.textContent = matches.length > 80
-                        ? ('Hiển thị 80 / ' + matches.length + ' mô hình phù hợp. Gõ thêm từ khóa để thu hẹp.')
+                        ? ('Hiển thị 80 / ' + matches.length + ' mô hình phù hợp.')
                         : ('Tìm thấy ' + matches.length + ' mô hình.');
 
                     listEl.textContent = '';
@@ -473,13 +544,13 @@
                         const btn = document.createElement('button');
                         btn.type = 'button';
                         btn.textContent = item.label || item.value;
-                        if (item.value === ctrl.el.value) {
+                        if (item.value === nativeModel.value) {
                             btn.setAttribute('aria-current', 'true');
                         }
                         btn.addEventListener('click', () => {
-                            applySelectValue(ctrl.el, item.value);
-                            setTestMessage('ok', 'Đã chọn mô hình: ' + (item.label || item.value));
-                            refreshSummary();
+                            applyNativeValue(nativeModel, item.value);
+                            setStatus('ok', 'Đã chọn mô hình: ' + (item.label || item.value), true);
+                            syncModelSelect();
                             close();
                         });
                         listEl.appendChild(btn);
@@ -493,186 +564,261 @@
 
             const closeBtn = document.createElement('button');
             closeBtn.type = 'button';
+            closeBtn.className = 'st-as-full';
             closeBtn.textContent = 'Đóng';
-            closeBtn.style.width = '100%';
             closeBtn.addEventListener('click', close);
             dialog.appendChild(closeBtn);
         });
     }
 
-    function openProfilesDialog() {
-        const profileSelect = document.getElementById('connection_profiles');
-        if (!profileSelect) {
-            setTestMessage('', 'Tiện ích Hồ sơ kết nối (Connection Manager) hiện chưa được bật trong SillyTavern.');
-            return;
-        }
-
+    function openApiTypeDialog() {
+        const mainApiSelect = getEl('main_api');
+        if (!mainApiSelect) return;
         openDialog((dialog, close) => {
             const title = document.createElement('h3');
-            title.textContent = 'Hồ sơ kết nối';
+            title.textContent = 'Chọn loại API chính';
             dialog.appendChild(title);
 
-            const options = Array.from(profileSelect.options || []);
-            const countEl = document.createElement('div');
-            countEl.className = 'st-as-count';
-            countEl.textContent = 'Đang chọn: ' + (selectedOptionText(profileSelect) || 'Chưa chọn');
-            dialog.appendChild(countEl);
-
-            const listEl = document.createElement('div');
-            listEl.className = 'st-as-list';
-            options.forEach(opt => {
+            const list = document.createElement('div');
+            list.className = 'st-as-list';
+            Array.from(mainApiSelect.options || []).forEach(opt => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.textContent = (opt.textContent || opt.value || '(Không tên)').trim();
-                if (opt.value === profileSelect.value) {
+                btn.textContent = (opt.textContent || opt.value).trim();
+                if (opt.value === mainApiSelect.value) {
                     btn.setAttribute('aria-current', 'true');
                 }
                 btn.addEventListener('click', () => {
-                    applySelectValue(profileSelect, opt.value);
-                    setTestMessage('ok', 'Đã chuyển hồ sơ kết nối: ' + btn.textContent);
-                    refreshSummary();
+                    applyNativeValue(mainApiSelect, opt.value);
                     close();
+                    refreshAll(true);
                 });
-                listEl.appendChild(btn);
+                list.appendChild(btn);
             });
-            dialog.appendChild(listEl);
-
-            const actionRow = document.createElement('div');
-            actionRow.className = 'st-as-row';
-
-            const createNative = document.getElementById('connection_profile_create');
-            const updateNative = document.getElementById('connection_profile_update');
-            const deleteNative = document.getElementById('connection_profile_delete');
-
-            if (createNative) {
-                const b = document.createElement('button');
-                b.type = 'button';
-                b.className = 'st-as-primary';
-                b.textContent = 'Tạo mới';
-                b.addEventListener('click', () => {
-                    close();
-                    triggerNativeClick(createNative);
-                });
-                actionRow.appendChild(b);
-            }
-            if (updateNative) {
-                const b = document.createElement('button');
-                b.type = 'button';
-                b.textContent = 'Cập nhật';
-                b.addEventListener('click', () => {
-                    close();
-                    triggerNativeClick(updateNative);
-                });
-                actionRow.appendChild(b);
-            }
-            if (deleteNative) {
-                const b = document.createElement('button');
-                b.type = 'button';
-                b.textContent = 'Xóa';
-                b.addEventListener('click', () => {
-                    close();
-                    triggerNativeClick(deleteNative);
-                });
-                actionRow.appendChild(b);
-            }
-            if (actionRow.childElementCount > 0) {
-                dialog.appendChild(actionRow);
-            }
+            dialog.appendChild(list);
 
             const closeBtn = document.createElement('button');
             closeBtn.type = 'button';
+            closeBtn.className = 'st-as-full';
             closeBtn.textContent = 'Đóng';
-            closeBtn.style.width = '100%';
-            closeBtn.style.marginTop = '10px';
             closeBtn.addEventListener('click', close);
             dialog.appendChild(closeBtn);
         });
     }
 
+    function openOptionsMenu() {
+        openDialog((dialog, close) => {
+            const title = document.createElement('h3');
+            title.textContent = 'Tùy chọn thiết lập API';
+            dialog.appendChild(title);
+
+            const list = document.createElement('div');
+            list.className = 'st-as-list';
+
+            const addItem = (label, handler, disabled = false) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = label;
+                btn.disabled = disabled;
+                btn.addEventListener('click', () => {
+                    close();
+                    handler();
+                });
+                list.appendChild(btn);
+            };
+
+            const createProfile = getEl('connection_profile_create');
+            const updateProfile = getEl('connection_profile_update');
+            const deleteProfile = getEl('connection_profile_delete');
+
+            if (createProfile) addItem('Lưu thành cấu hình mới', () => triggerNativeClick(createProfile));
+            if (updateProfile) addItem('Cập nhật cấu hình đang chọn', () => triggerNativeClick(updateProfile));
+            if (deleteProfile) addItem('Xóa cấu hình đang chọn', () => triggerNativeClick(deleteProfile));
+
+            if (getActiveMainApi() === 'openai' && getActiveChatSource() !== 'custom') {
+                addItem('Reverse Proxy: ' + (showReverseProxy ? 'Đang hiện' : 'Đang ẩn'), () => {
+                    showReverseProxy = !showReverseProxy;
+                    refreshAll(true);
+                });
+            }
+
+            const mainApiLabel = selectedOptionText(getEl('main_api')) || 'Chat Completion';
+            addItem('Loại API chính: ' + mainApiLabel, openApiTypeDialog);
+            addItem('Mở giao diện SillyTavern gốc (nâng cao)', () => {
+                rawNativeView = true;
+                refreshAll(false);
+            });
+
+            dialog.appendChild(list);
+
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'st-as-full';
+            closeBtn.textContent = 'Đóng';
+            closeBtn.addEventListener('click', close);
+            dialog.appendChild(closeBtn);
+        });
+    }
+
+    function ensureChatCompletionDefault() {
+        const mainApi = getEl('main_api');
+        const onlineInd = getEl('online_status_indicator');
+        const connected = Boolean(onlineInd?.classList.contains('online'));
+        if (mainApi && mainApi.value === 'textgenerationwebui' && !connected) {
+            applyNativeValue(mainApi, 'openai');
+        }
+    }
+
     function mount() {
-        const block = document.getElementById('rm_api_block');
+        const block = getEl('rm_api_block');
         if (!block) return false;
-        if (document.getElementById(ROOT_ID)) {
-            refreshSummary();
+        if (getEl(ROOT_ID)) {
+            refreshAll(false);
             return true;
         }
 
+        ensureChatCompletionDefault();
+
         rootEl = document.createElement('section');
         rootEl.id = ROOT_ID;
-        rootEl.setAttribute('aria-label', 'Thiết lập API nhanh');
+        rootEl.setAttribute('aria-label', 'Thiết lập API');
+
+        rawToggleBar = document.createElement('div');
+        rawToggleBar.className = 'st-as-raw-bar';
+        rawToggleBar.hidden = true;
+        const rawNote = document.createElement('span');
+        rawNote.textContent = 'Đang xem giao diện API gốc của SillyTavern';
+        const backCleanBtn = document.createElement('button');
+        backCleanBtn.type = 'button';
+        backCleanBtn.className = 'st-as-primary';
+        backCleanBtn.textContent = 'Quay lại giao diện gọn';
+        backCleanBtn.addEventListener('click', () => {
+            rawNativeView = false;
+            refreshAll(true);
+        });
+        rawToggleBar.append(rawNote, backCleanBtn);
+        rootEl.appendChild(rawToggleBar);
 
         const heading = document.createElement('h2');
         heading.textContent = 'Thiết lập API';
         rootEl.appendChild(heading);
 
-        const card = document.createElement('div');
-        card.className = 'st-as-card';
+        const toolbar = document.createElement('div');
+        toolbar.className = 'st-as-toolbar';
 
-        const statusRow = document.createElement('div');
-        statusRow.className = 'st-as-status-row';
-        badgeEl = document.createElement('span');
-        badgeEl.className = 'st-as-badge';
-        badgeEl.setAttribute('aria-live', 'polite');
-        badgeEl.textContent = 'Chưa kết nối';
-        statusRow.appendChild(badgeEl);
-        card.appendChild(statusRow);
+        providerSelectEl = document.createElement('select');
+        providerSelectEl.id = 'st-as-provider';
+        providerSelectEl.setAttribute('aria-label', 'Nhà cung cấp API');
+        providerSelectEl.addEventListener('change', () => {
+            if (getActiveMainApi() === 'openai') {
+                const src = getEl('chat_completion_source');
+                if (src) applyNativeValue(src, providerSelectEl.value);
+            } else {
+                const mainApi = getEl('main_api');
+                if (mainApi) applyNativeValue(mainApi, providerSelectEl.value);
+            }
+            statusOverride = null;
+            refreshAll(true);
+        });
 
-        metaEl = document.createElement('div');
-        metaEl.className = 'st-as-meta';
-        card.appendChild(metaEl);
+        const optionsBtn = document.createElement('button');
+        optionsBtn.id = 'st-as-options';
+        optionsBtn.type = 'button';
+        optionsBtn.textContent = 'Tùy chọn khác';
+        optionsBtn.addEventListener('click', openOptionsMenu);
 
-        const actions = document.createElement('div');
-        actions.className = 'st-as-actions';
+        toolbar.append(providerSelectEl, optionsBtn);
+        rootEl.appendChild(toolbar);
 
-        connectBtn = document.createElement('button');
-        connectBtn.type = 'button';
-        connectBtn.className = 'st-as-primary';
-        connectBtn.textContent = 'Kết nối';
-        connectBtn.addEventListener('click', handleConnect);
+        profileSelectEl = document.createElement('select');
+        profileSelectEl.id = 'st-as-profile';
+        profileSelectEl.setAttribute('aria-label', 'Chọn cấu hình đã lưu');
+        profileSelectEl.hidden = true;
+        profileSelectEl.addEventListener('change', () => {
+            const nativeProf = getEl('connection_profiles');
+            if (nativeProf) applyNativeValue(nativeProf, profileSelectEl.value);
+            statusOverride = null;
+            scheduleRefresh(true);
+        });
+        rootEl.appendChild(profileSelectEl);
 
-        testBtn = document.createElement('button');
-        testBtn.type = 'button';
-        testBtn.textContent = 'Kiểm tra mô hình';
-        testBtn.addEventListener('click', handleTestModel);
+        fieldsCardEl = document.createElement('div');
+        fieldsCardEl.className = 'st-as-card';
+        rootEl.appendChild(fieldsCardEl);
 
-        modelPickerBtn = document.createElement('button');
-        modelPickerBtn.type = 'button';
-        modelPickerBtn.textContent = 'Tìm mô hình';
-        modelPickerBtn.addEventListener('click', openModelPicker);
+        loadModelsBtn = document.createElement('button');
+        loadModelsBtn.id = 'st-as-load-models';
+        loadModelsBtn.type = 'button';
+        loadModelsBtn.className = 'st-as-full';
+        loadModelsBtn.textContent = 'Kết nối & Tải mô hình';
+        loadModelsBtn.addEventListener('click', handleConnectAndLoadModels);
+        rootEl.appendChild(loadModelsBtn);
 
-        profilesBtn = document.createElement('button');
-        profilesBtn.type = 'button';
-        profilesBtn.textContent = 'Hồ sơ kết nối';
-        profilesBtn.addEventListener('click', openProfilesDialog);
+        modelFieldWrap = document.createElement('div');
+        modelFieldWrap.className = 'st-as-card';
 
-        actions.appendChild(connectBtn);
-        actions.appendChild(testBtn);
-        actions.appendChild(modelPickerBtn);
-        actions.appendChild(profilesBtn);
-        card.appendChild(actions);
+        const modelLabel = document.createElement('label');
+        modelLabel.className = 'st-as-label';
+        modelLabel.setAttribute('aria-hidden', 'true');
+        modelLabel.textContent = 'Chọn mô hình';
+        modelFieldWrap.appendChild(modelLabel);
 
-        testResultEl = document.createElement('div');
-        testResultEl.className = 'st-as-test-result';
-        testResultEl.setAttribute('role', 'status');
-        testResultEl.setAttribute('aria-live', 'polite');
-        card.appendChild(testResultEl);
+        modelSelectEl = document.createElement('select');
+        modelSelectEl.id = 'st-as-model';
+        modelSelectEl.setAttribute('aria-label', 'Chọn mô hình');
+        modelSelectEl.addEventListener('change', () => {
+            const nativeModel = findActiveNativeModelSelect();
+            if (nativeModel) applyNativeValue(nativeModel, modelSelectEl.value);
+            setStatus('ok', 'Đã chọn mô hình: ' + selectedOptionText(modelSelectEl), true);
+        });
+        modelFieldWrap.appendChild(modelSelectEl);
 
-        rootEl.appendChild(card);
+        const modelActions = document.createElement('div');
+        modelActions.className = 'st-as-model-actions';
 
-        const nativeHeading = document.createElement('h3');
-        nativeHeading.className = 'st-as-section-heading';
-        nativeHeading.textContent = 'Cấu hình chi tiết SillyTavern';
-        rootEl.appendChild(nativeHeading);
+        findModelBtn = document.createElement('button');
+        findModelBtn.type = 'button';
+        findModelBtn.textContent = 'Tìm mô hình';
+        findModelBtn.addEventListener('click', openModelPicker);
+
+        testModelBtn = document.createElement('button');
+        testModelBtn.type = 'button';
+        testModelBtn.textContent = 'Kiểm tra mô hình';
+        testModelBtn.addEventListener('click', handleTestModel);
+
+        modelActions.append(findModelBtn, testModelBtn);
+        modelFieldWrap.appendChild(modelActions);
+        rootEl.appendChild(modelFieldWrap);
+
+        statusEl = document.createElement('div');
+        statusEl.className = 'st-as-status';
+        statusEl.setAttribute('role', 'status');
+        statusEl.setAttribute('aria-live', 'polite');
+        statusEl.textContent = 'Chưa kết nối';
+        rootEl.appendChild(statusEl);
+
+        const footer = document.createElement('div');
+        footer.className = 'st-as-footer';
+        applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'st-as-primary';
+        applyBtn.textContent = 'Áp dụng';
+        applyBtn.addEventListener('click', () => {
+            handleConnectAndLoadModels();
+        });
+        footer.appendChild(applyBtn);
+        rootEl.appendChild(footer);
 
         block.insertBefore(rootEl, block.firstChild);
+        block.classList.add('st-as-active');
 
-        block.addEventListener('change', scheduleRefresh, true);
-        block.addEventListener('input', scheduleRefresh, true);
+        block.addEventListener('change', e => {
+            if (e.target && e.target.closest('#' + ROOT_ID)) return;
+            scheduleRefresh(false);
+        }, true);
 
-        const statusObserver = new MutationObserver(scheduleRefresh);
-        const statusTarget = document.getElementById('online_status_text')
-            || document.getElementById('online_status_indicator')
-            || block;
+        const statusObserver = new MutationObserver(() => scheduleRefresh(false));
+        const statusTarget = getEl('online_status_text') || getEl('online_status_indicator') || block;
         statusObserver.observe(statusTarget, {
             childList: true,
             subtree: true,
@@ -681,7 +827,7 @@
             attributeFilter: ['class', 'style'],
         });
 
-        refreshSummary();
+        refreshAll(true);
         return true;
     }
 
@@ -693,9 +839,8 @@
     }
 
     window.__stApiStudio = {
-        refresh: refreshSummary,
+        refresh: () => refreshAll(true),
         openModelPicker,
-        openProfilesDialog,
         testModel: handleTestModel,
     };
 
