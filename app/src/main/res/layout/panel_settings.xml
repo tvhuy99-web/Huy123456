@@ -39,17 +39,6 @@
                 android:textStyle="bold" />
 
             <Button
-                android:id="@+id/btn_setting_persona"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginBottom="8dp"
-                android:gravity="start|center_vertical"
-                android:text="Hồ sơ Người dùng"
-                android:textAllCaps="false"
-                android:textColor="@color/cs_text_primary" />
-
-            <Button
                 android:id="@+id/btn_setting_api"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="match_parent"
@@ -61,13 +50,46 @@
                 android:textColor="@color/cs_text_primary" />
 
             <Button
+                android:id="@+id/btn_setting_persona"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="8dp"
+                android:gravity="start|center_vertical"
+                android:text="Hồ sơ Người dùng"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <Button
                 android:id="@+id/btn_setting_extensions"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="8dp"
+                android:gravity="start|center_vertical"
+                android:text="Tiện ích mở rộng"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <Button
+                android:id="@+id/btn_setting_formatting"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="8dp"
+                android:gravity="start|center_vertical"
+                android:text="Định dạng &amp; Suy luận"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <Button
+                android:id="@+id/btn_setting_user"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
                 android:layout_marginBottom="12dp"
                 android:gravity="start|center_vertical"
-                android:text="Tiện ích mở rộng"
+                android:text="Cài đặt chung"
                 android:textAllCaps="false"
                 android:textColor="@color/cs_text_primary" />
 

@@ -267,6 +267,12 @@ class MainActivity : AppCompatActivity() {
         panelSettings.findViewById<Button>(R.id.btn_setting_extensions).setOnClickListener {
             openSettingsWebPanel("extensions")
         }
+        panelSettings.findViewById<Button>(R.id.btn_setting_formatting).setOnClickListener {
+            openSettingsWebPanel("formatting")
+        }
+        panelSettings.findViewById<Button>(R.id.btn_setting_user).setOnClickListener {
+            openSettingsWebPanel("user")
+        }
         panelSettings.findViewById<Button>(R.id.btn_setting_raw_st).setOnClickListener {
             openSettingsWebPanel("raw")
         }
@@ -680,6 +686,7 @@ class MainActivity : AppCompatActivity() {
                 injectLorebookStudio(view)
                 injectExtensionStudio(view)
                 injectApiStudio(view)
+                injectSettingsStudio(view)
                 injectCardStudioBridge(view)
                 callBridge("window.__stCardStudioBridge?.setMode(${JSONObject.quote(activeWebViewMode)});")
             }
@@ -996,6 +1003,26 @@ class MainActivity : AppCompatActivity() {
             view.evaluateJavascript(styleCode + "\n" + js, null)
         } catch (error: Exception) {
             android.util.Log.e("ApiStudio", "Unable to load API Studio", error)
+        }
+    }
+
+    private fun injectSettingsStudio(view: WebView?) {
+        view ?: return
+        try {
+            val css = assets.open("st-settings-studio.css")
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val js = assets.open("st-settings-studio.js")
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val styleCode = "(function() {" +
+                "if (document.getElementById('st-settings-studio-style')) return;" +
+                "var style = document.createElement('style');" +
+                "style.id = 'st-settings-studio-style';" +
+                "style.textContent = " + JSONObject.quote(css) + ";" +
+                "document.head.appendChild(style);" +
+                "})();"
+            view.evaluateJavascript(styleCode + "\n" + js, null)
+        } catch (error: Exception) {
+            android.util.Log.e("SettingsStudio", "Unable to load Settings Studio", error)
         }
     }
 

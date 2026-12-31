@@ -9,6 +9,8 @@
         'st-cs-mode-api',
         'st-cs-mode-persona',
         'st-cs-mode-extensions',
+        'st-cs-mode-formatting',
+        'st-cs-mode-user',
         'st-cs-mode-raw',
     ];
 
@@ -39,7 +41,9 @@
             body.st-cs-mode-preset *,
             body.st-cs-mode-api *,
             body.st-cs-mode-persona *,
-            body.st-cs-mode-extensions * {
+            body.st-cs-mode-extensions *,
+            body.st-cs-mode-formatting *,
+            body.st-cs-mode-user * {
                 animation: none !important;
                 transition: none !important;
                 backdrop-filter: none !important;
@@ -62,43 +66,59 @@
             body.st-cs-mode-preset #top-bar,
             body.st-cs-mode-api #top-bar,
             body.st-cs-mode-persona #top-bar,
-            body.st-cs-mode-extensions #top-bar {
+            body.st-cs-mode-extensions #top-bar,
+            body.st-cs-mode-formatting #top-bar,
+            body.st-cs-mode-user #top-bar {
                 display: none !important;
             }
             body.st-cs-mode-preset #sheld,
             body.st-cs-mode-api #sheld,
             body.st-cs-mode-persona #sheld,
             body.st-cs-mode-extensions #sheld,
+            body.st-cs-mode-formatting #sheld,
+            body.st-cs-mode-user #sheld,
             body.st-cs-mode-preset #bg1,
             body.st-cs-mode-api #bg1,
             body.st-cs-mode-persona #bg1,
             body.st-cs-mode-extensions #bg1,
+            body.st-cs-mode-formatting #bg1,
+            body.st-cs-mode-user #bg1,
             body.st-cs-mode-preset #bg_custom,
             body.st-cs-mode-api #bg_custom,
             body.st-cs-mode-persona #bg_custom,
-            body.st-cs-mode-extensions #bg_custom {
+            body.st-cs-mode-extensions #bg_custom,
+            body.st-cs-mode-formatting #bg_custom,
+            body.st-cs-mode-user #bg_custom {
                 display: none !important;
             }
             body.st-cs-mode-preset #top-settings-holder .drawer-toggle,
             body.st-cs-mode-api #top-settings-holder .drawer-toggle,
             body.st-cs-mode-persona #top-settings-holder .drawer-toggle,
             body.st-cs-mode-extensions #top-settings-holder .drawer-toggle,
+            body.st-cs-mode-formatting #top-settings-holder .drawer-toggle,
+            body.st-cs-mode-user #top-settings-holder .drawer-toggle,
             body.st-cs-mode-preset #top-settings-holder .drawer-icon,
             body.st-cs-mode-api #top-settings-holder .drawer-icon,
             body.st-cs-mode-persona #top-settings-holder .drawer-icon,
-            body.st-cs-mode-extensions #top-settings-holder .drawer-icon {
+            body.st-cs-mode-extensions #top-settings-holder .drawer-icon,
+            body.st-cs-mode-formatting #top-settings-holder .drawer-icon,
+            body.st-cs-mode-user #top-settings-holder .drawer-icon {
                 display: none !important;
             }
             body.st-cs-mode-preset #top-settings-holder .drawer-content,
             body.st-cs-mode-api #top-settings-holder .drawer-content,
             body.st-cs-mode-persona #top-settings-holder .drawer-content,
-            body.st-cs-mode-extensions #top-settings-holder .drawer-content {
+            body.st-cs-mode-extensions #top-settings-holder .drawer-content,
+            body.st-cs-mode-formatting #top-settings-holder .drawer-content,
+            body.st-cs-mode-user #top-settings-holder .drawer-content {
                 display: none !important;
             }
             body.st-cs-mode-preset #top-settings-holder #left-nav-panel.drawer-content,
             body.st-cs-mode-api #top-settings-holder #rm_api_block.drawer-content,
             body.st-cs-mode-persona #top-settings-holder #PersonaManagement.drawer-content,
-            body.st-cs-mode-extensions #top-settings-holder #rm_extensions_block.drawer-content {
+            body.st-cs-mode-extensions #top-settings-holder #rm_extensions_block.drawer-content,
+            body.st-cs-mode-formatting #top-settings-holder #AdvancedFormatting.drawer-content,
+            body.st-cs-mode-user #top-settings-holder #user-settings-block.drawer-content {
                 display: flex !important;
                 flex-direction: column !important;
                 position: fixed !important;
@@ -143,6 +163,16 @@
             toggle: '#extensions-settings-button .drawer-toggle',
             icon: '#extensions-settings-button .drawer-icon',
             content: '#rm_extensions_block, #extensions-settings-button .drawer-content',
+        },
+        formatting: {
+            toggle: '#advanced-formatting-button .drawer-toggle',
+            icon: '#advanced-formatting-button .drawer-icon',
+            content: '#AdvancedFormatting, #advanced-formatting-button .drawer-content',
+        },
+        user: {
+            toggle: '#user-settings-button .drawer-toggle',
+            icon: '#user-settings-button .drawer-icon',
+            content: '#user-settings-block, #user-settings-button .drawer-content',
         },
     };
 
@@ -253,6 +283,8 @@
             openDrawerForMode(normalized, 0);
             if (normalized === 'api') {
                 setTimeout(() => window.__stApiStudio?.refresh(), 180);
+            } else if (normalized === 'persona' || normalized === 'formatting' || normalized === 'user') {
+                setTimeout(() => window.__stSettingsStudio?.refresh(normalized), 180);
             }
         }
         return true;

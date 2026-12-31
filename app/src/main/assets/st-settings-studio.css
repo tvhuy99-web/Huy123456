@@ -1,0 +1,293 @@
+body.st-cs-mode-persona #PersonaManagement,
+body.st-cs-mode-formatting #AdvancedFormatting,
+body.st-cs-mode-user #user-settings-block {
+    background: #020617 !important;
+    color: #e2e8f0 !important;
+    padding: 10px 10px 28px !important;
+}
+#PersonaManagement a[href^="http"],
+#PersonaManagement a.notes-link,
+#PersonaManagement a.topRightInset,
+#AdvancedFormatting a[href^="http"],
+#AdvancedFormatting a.notes-link,
+#AdvancedFormatting a.topRightInset,
+#user-settings-block a[href^="http"],
+#user-settings-block a.notes-link,
+#user-settings-block a.topRightInset {
+    display: none !important;
+}
+#PersonaManagement.st-ss-active > :not(#st-persona-studio),
+#AdvancedFormatting.st-ss-active:not(.st-ss-raw) > :not(#st-formatting-studio),
+#user-settings-block.st-ss-active > :not(#st-user-studio) {
+    display: none !important;
+}
+.st-ss-root {
+    width: 100%;
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 6px 2px 20px;
+    color: #e2e8f0;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.st-ss-root *,
+.st-ss-popup * {
+    box-sizing: border-box;
+}
+.st-ss-root [hidden] {
+    display: none !important;
+}
+.st-ss-root h2 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    color: #f8fafc;
+}
+.st-ss-root h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: #f8fafc;
+}
+.st-ss-toolbar,
+.st-ss-detail-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+}
+.st-ss-toolbar input,
+.st-ss-toolbar select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.st-ss-toolbar button,
+.st-ss-detail-bar button {
+    flex: 0 0 auto;
+}
+.st-ss-detail-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: #f8fafc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.st-ss-card {
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.st-ss-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+}
+.st-ss-entry {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 6px 12px;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 12px;
+}
+.st-ss-entry-current {
+    border-color: #38bdf8;
+    background: #0c1d36;
+}
+.st-ss-entry h4 {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+}
+.st-ss-entry-title {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #f1f5f9;
+    cursor: pointer;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 10px 0;
+    text-align: left;
+    font: inherit;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.st-ss-meta {
+    font-size: 12px;
+    color: #94a3b8;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+.st-ss-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.st-ss-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: #cbd5e1;
+}
+.st-ss-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 6px 2px;
+    cursor: pointer;
+    color: #e2e8f0;
+    font-size: 14px;
+    font-weight: 500;
+}
+.st-ss-switch-row input[type="checkbox"] {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    accent-color: #38bdf8;
+    cursor: pointer;
+}
+.st-ss-root select,
+.st-ss-root input[type="text"],
+.st-ss-root input[type="search"],
+.st-ss-root input[type="number"],
+.st-ss-root textarea {
+    width: 100%;
+    min-height: 44px;
+    border-radius: 10px;
+    border: 1px solid #334155;
+    background: #020617;
+    color: #f1f5f9;
+    padding: 8px 12px;
+    font: inherit;
+    font-size: 14px;
+}
+.st-ss-root textarea {
+    min-height: 110px;
+    resize: vertical;
+    line-height: 1.45;
+}
+.st-ss-root button,
+.st-ss-popup button {
+    min-height: 44px;
+    border-radius: 10px;
+    padding: 8px 12px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #e2e8f0;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.st-ss-root button.st-ss-entry-title {
+    border: 0;
+    background: transparent;
+    padding: 10px 0;
+}
+.st-ss-root button.st-ss-primary {
+    background: #075985;
+    border-color: #38bdf8;
+    color: #f0f9ff;
+}
+.st-ss-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.st-ss-actions-row button {
+    flex: 1 1 140px;
+}
+.st-ss-empty {
+    margin: 6px 0;
+    padding: 16px 12px;
+    text-align: center;
+    color: #94a3b8;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    font-size: 14px;
+}
+.st-ss-raw-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    background: #0f172a;
+    border: 1px solid #38bdf8;
+    border-radius: 12px;
+}
+.st-ss-root button:focus-visible,
+.st-ss-root select:focus-visible,
+.st-ss-root input:focus-visible,
+.st-ss-root textarea:focus-visible,
+.st-ss-popup button:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+}
+.st-ss-popup {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    width: min(94dvw, 520px);
+    max-height: 85dvh;
+    overflow: auto;
+    padding: 16px;
+    border-radius: 14px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+}
+.st-ss-popup::backdrop {
+    background: rgba(2, 6, 23, 0.78);
+}
+.st-ss-popup > h3 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    font-weight: 700;
+    color: #f8fafc;
+}
+.st-ss-popup > button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    margin: 6px 0;
+}
+.st-ss-popup > button.st-ss-danger {
+    background: #450a0a;
+    border-color: #991b1b;
+    color: #fecaca;
+}
+.st-ss-popup > button.st-ss-close {
+    background: #020617;
+    color: #94a3b8;
+    text-align: center;
+    margin-top: 10px;
+}
