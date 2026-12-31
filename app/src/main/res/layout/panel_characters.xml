@@ -1,0 +1,455 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/cs_bg_slate_900"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_cs_card"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/char_screen_heading"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Nhân vật"
+            android:textColor="@color/cs_text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_char_select"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="start|center_vertical"
+                android:maxLines="1"
+                android:text="Chọn nhân vật"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <Button
+                android:id="@+id/btn_char_options"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="Tùy chọn khác"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_char_open_chat"
+                style="@style/Widget.Material3.Button"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/cs_accent_sky_dark"
+                android:text="Mở trò chuyện"
+                android:textAllCaps="false"
+                android:textColor="@color/white" />
+
+            <Button
+                android:id="@+id/btn_char_save"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:text="Lưu thay đổi"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_accent_sky" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/char_loading"
+        style="@android:style/Widget.ProgressBar.Horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginTop="6dp"
+        android:indeterminate="true"
+        android:indeterminateTint="@color/cs_accent_sky"
+        android:visibility="gone" />
+
+    <com.google.android.material.tabs.TabLayout
+        android:id="@+id/char_sub_tabs"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="6dp"
+        android:background="@color/cs_bg_slate_900"
+        android:contentDescription="Mục chỉnh sửa nhân vật"
+        app:tabIndicatorColor="@color/cs_accent_sky"
+        app:tabIndicatorHeight="2dp"
+        app:tabMode="scrollable"
+        app:tabSelectedTextColor="@color/cs_accent_sky"
+        app:tabTextColor="@color/cs_text_secondary" />
+
+    <ScrollView
+        android:id="@+id/char_editor_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/char_empty_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_cs_card"
+                android:gravity="center"
+                android:padding="24dp"
+                android:text="Chưa có nhân vật nào. Hãy tạo mới hoặc nhập từ Tùy chọn khác."
+                android:textColor="@color/cs_text_secondary"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/char_section_heading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="Cơ bản"
+                android:textColor="@color/cs_text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/char_section_basic"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_cs_card"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_name"
+                    android:text="Tên nhân vật"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_name"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:inputType="textCapSentences"
+                    android:minHeight="46dp"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_description"
+                    android:text="Mô tả nhân vật"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_description"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:minLines="5"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_personality"
+                    android:text="Tính cách"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_personality"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:minLines="3"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_tags"
+                    android:text="Thẻ (phân cách bằng dấu phẩy)"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_tags"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:inputType="text"
+                    android:minHeight="46dp"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/char_section_dialogue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_cs_card"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_scenario"
+                    android:text="Bối cảnh (Scenario)"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_scenario"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:minLines="3"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_first_mes"
+                    android:text="Lời chào chính (first_mes)"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_first_mes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:minLines="5"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/char_alt_greetings_heading"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="Lời chào thay thế (0)"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/char_alt_greetings_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <Button
+                    android:id="@+id/btn_char_add_alt_greeting"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginBottom="14dp"
+                    android:text="Thêm lời chào thay thế"
+                    android:textAllCaps="false"
+                    android:textColor="@color/cs_accent_sky" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_mes_example"
+                    android:text="Ví dụ hội thoại"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_mes_example"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine"
+                    android:minLines="4"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/char_section_world"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_cs_card"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Sổ tay Thế giới gắn với nhân vật"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btn_char_pick_world"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="6dp"
+                    android:gravity="start|center_vertical"
+                    android:text="Sổ tay gắn kèm: Chưa chọn"
+                    android:textAllCaps="false"
+                    android:textColor="@color/cs_text_primary" />
+
+                <Button
+                    android:id="@+id/btn_char_open_world"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Mở trong Sổ tay Thế giới"
+                    android:textAllCaps="false"
+                    android:textColor="@color/cs_accent_sky" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/char_section_advanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_cs_card"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_system_prompt"
+                    android:text="System Prompt"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_system_prompt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine"
+                    android:minLines="3"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_post_history"
+                    android:text="Post-History Instructions"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_post_history"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine"
+                    android:minLines="3"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/input_char_creator_notes"
+                    android:text="Ghi chú người tạo"
+                    android:textColor="@color/cs_text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/input_char_creator_notes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_cs_input"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine"
+                    android:minLines="3"
+                    android:padding="10dp"
+                    android:textColor="@color/cs_text_primary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

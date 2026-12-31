@@ -3,29 +3,53 @@ package com.jiuguan.sillytavern
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.*
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import com.google.android.material.tabs.TabLayout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
-/**
- * Main WebView activity displaying the SillyTavern UI.
- * Features: full-screen immersive mode, file upload/download, mobile CSS injection.
- */
 class MainActivity : AppCompatActivity() {
+
+    private enum class MainTab(val index: Int, val label: String) {
+        CHARACTERS(0, "Nhân vật"),
+        PRESET(1, "Preset"),
+        LOREBOOKS(2, "Sổ tay Thế giới"),
+        CHAT(3, "Trò chuyện"),
+        SETTINGS(4, "Cài đặt")
+    }
+
+    private enum class NativeImportTarget {
+        CHARACTER,
+        LOREBOOK
+    }
 
     private lateinit var webView: WebView
     private var speechBridge: AndroidSpeechBridge? = null
@@ -34,7 +58,29 @@ class MainActivity : AppCompatActivity() {
     private var webViewSuspended = false
     private lateinit var progressBar: ProgressBar
     private lateinit var fullscreenContainer: FrameLayout
-    private var hasInjectedMobileCSS = false
+
+    private lateinit var mainTabs: TabLayout
+    private lateinit var btnExitRawMode: Button
+    private lateinit var webViewHost: LinearLayout
+    private lateinit var chatToolbar: LinearLayout
+    private lateinit var chatActiveCharacter: TextView
+    private lateinit var btnChatNew: Button
+    private lateinit var btnChatHistory: Button
+    private lateinit var panelCharacters: View
+    private lateinit var panelLorebooks: View
+    private lateinit var panelSettings: View
+
+    private val mainScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private lateinit var apiClient: CardStudioApiClient
+    private lateinit var characterController: CharacterTabController
+    private lateinit var lorebookController: LorebookTabController
+
+    private var currentTab: MainTab = MainTab.CHARACTERS
+    private var activeWebViewMode: String = "chat"
+    private var inSettingsWebOverlay: Boolean = false
+    private var webBridgeReady: Boolean = false
+    private var pendingChatAvatar: String? = null
+    private var pendingImportTarget: NativeImportTarget? = null
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var customView: View? = null
@@ -46,18 +92,14 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val data = result.data!!
             val uris = mutableListOf<Uri>()
-
-            // Handle multiple file selection
             val clipData = data.clipData
             if (clipData != null) {
                 for (i in 0 until clipData.itemCount) {
                     clipData.getItemAt(i).uri?.let { uris.add(it) }
                 }
             } else {
-                // Single file selection
                 data.data?.let { uris.add(it) }
             }
-
             if (uris.isNotEmpty()) {
                 fileUploadCallback?.onReceiveValue(uris.toTypedArray())
             } else {
@@ -69,29 +111,297 @@ class MainActivity : AppCompatActivity() {
         fileUploadCallback = null
     }
 
+    private val nativeImportLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val target = pendingImportTarget
+        pendingImportTarget = null
+        if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        val uri = result.data?.data ?: return@registerForActivityResult
+        val fileName = resolveFileName(uri)
+        when (target) {
+            NativeImportTarget.CHARACTER -> characterController.handleImportedFile(uri, fileName)
+            NativeImportTarget.LOREBOOK -> lorebookController.handleImportedFile(uri, fileName)
+            null -> {}
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // Keep screen on while chatting
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         webView = findViewById(R.id.webview)
         progressBar = findViewById(R.id.progress_bar)
         fullscreenContainer = findViewById(R.id.fullscreen_container)
+        mainTabs = findViewById(R.id.cs_main_tabs)
+        btnExitRawMode = findViewById(R.id.btn_exit_raw_mode)
+        webViewHost = findViewById(R.id.webview_host)
+        chatToolbar = findViewById(R.id.chat_toolbar)
+        chatActiveCharacter = findViewById(R.id.chat_active_character)
+        btnChatNew = findViewById(R.id.btn_chat_new)
+        btnChatHistory = findViewById(R.id.btn_chat_history)
+        panelCharacters = findViewById(R.id.panel_characters)
+        panelLorebooks = findViewById(R.id.panel_lorebooks)
+        panelSettings = findViewById(R.id.panel_settings)
 
+        val serverUrl = intent.getStringExtra("server_url") ?: "http://127.0.0.1:8001"
+        apiClient = CardStudioApiClient(serverUrl)
+
+        setupCardStudioControllers()
+        setupCardStudioNavigation()
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.cs_brand_title), true)
+        ViewCompat.setAccessibilityHeading(chatActiveCharacter, true)
+        setupSettingsPanel()
         setupWebView()
 
-        val serverUrl = intent.getStringExtra("server_url") ?: "http://127.0.0.1:8000"
+        selectMainTab(MainTab.CHARACTERS)
         webView.loadUrl(serverUrl)
+    }
+
+    private fun setupCardStudioControllers() {
+        characterController = CharacterTabController(
+            context = this,
+            root = panelCharacters,
+            api = apiClient,
+            scope = mainScope,
+            onRequestImportFile = { launchNativeImport(NativeImportTarget.CHARACTER) },
+            onOpenCharacterChat = { avatar, name -> openCharacterInChat(avatar, name) },
+            onOpenLorebook = { worldName ->
+                selectMainTab(MainTab.LOREBOOKS)
+                lorebookController.openBookByName(worldName)
+            },
+            onCharactersMutated = { callBridge("window.__stCardStudioBridge?.syncCharacters();") }
+        )
+
+        lorebookController = LorebookTabController(
+            context = this,
+            root = panelLorebooks,
+            api = apiClient,
+            scope = mainScope,
+            onRequestImportFile = { launchNativeImport(NativeImportTarget.LOREBOOK) },
+            onLorebooksMutated = { callBridge("window.__stCardStudioBridge?.syncLorebooks();") }
+        )
+    }
+
+    private fun setupCardStudioNavigation() {
+        mainTabs.removeAllTabs()
+        MainTab.values().forEach { tab ->
+            mainTabs.addTab(mainTabs.newTab().setText(tab.label))
+        }
+        mainTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                val target = MainTab.values().getOrNull(tab.position) ?: MainTab.CHARACTERS
+                applyMainTab(target)
+            }
+
+            override fun onTabUnselected(tab: TabLayout.Tab) {}
+            override fun onTabReselected(tab: TabLayout.Tab) {
+                val target = MainTab.values().getOrNull(tab.position) ?: MainTab.CHARACTERS
+                if (target == MainTab.SETTINGS && inSettingsWebOverlay) {
+                    applyMainTab(MainTab.SETTINGS)
+                }
+            }
+        })
+
+        btnExitRawMode.setOnClickListener {
+            inSettingsWebOverlay = false
+            btnExitRawMode.visibility = View.GONE
+            mainTabs.visibility = View.VISIBLE
+            selectMainTab(MainTab.SETTINGS)
+        }
+
+        btnChatNew.setOnClickListener {
+            callBridge("window.__stCardStudioBridge?.startNewChat();")
+        }
+        btnChatHistory.setOnClickListener {
+            callBridge("window.__stCardStudioBridge?.openChatHistory();")
+        }
+    }
+
+    private fun setupSettingsPanel() {
+        ViewCompat.setAccessibilityHeading(panelSettings.findViewById(R.id.settings_screen_heading), true)
+        ViewCompat.setAccessibilityHeading(panelSettings.findViewById(R.id.settings_group_st_heading), true)
+        ViewCompat.setAccessibilityHeading(panelSettings.findViewById(R.id.settings_group_app_heading), true)
+        panelSettings.findViewById<Button>(R.id.btn_setting_persona).setOnClickListener {
+            openSettingsWebPanel("persona")
+        }
+        panelSettings.findViewById<Button>(R.id.btn_setting_api).setOnClickListener {
+            openSettingsWebPanel("api")
+        }
+        panelSettings.findViewById<Button>(R.id.btn_setting_extensions).setOnClickListener {
+            openSettingsWebPanel("extensions")
+        }
+        panelSettings.findViewById<Button>(R.id.btn_setting_raw_st).setOnClickListener {
+            openSettingsWebPanel("raw")
+        }
+        panelSettings.findViewById<Button>(R.id.btn_setting_android_app).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        panelSettings.findViewById<Button>(R.id.btn_setting_diagnostics).setOnClickListener {
+            showDiagnosticsDialog()
+        }
+    }
+
+    private fun selectMainTab(tab: MainTab) {
+        val tabObj = mainTabs.getTabAt(tab.index)
+        if (tabObj != null && !tabObj.isSelected) {
+            tabObj.select()
+        } else {
+            applyMainTab(tab)
+        }
+    }
+
+    private fun applyMainTab(tab: MainTab) {
+        currentTab = tab
+        inSettingsWebOverlay = false
+        btnExitRawMode.visibility = View.GONE
+        mainTabs.visibility = View.VISIBLE
+
+        panelCharacters.visibility = if (tab == MainTab.CHARACTERS) View.VISIBLE else View.GONE
+        panelLorebooks.visibility = if (tab == MainTab.LOREBOOKS) View.VISIBLE else View.GONE
+        panelSettings.visibility = if (tab == MainTab.SETTINGS) View.VISIBLE else View.GONE
+
+        val showWeb = tab == MainTab.PRESET || tab == MainTab.CHAT
+        webViewHost.visibility = if (showWeb) View.VISIBLE else View.GONE
+        chatToolbar.visibility = if (tab == MainTab.CHAT) View.VISIBLE else View.GONE
+
+        when (tab) {
+            MainTab.CHARACTERS -> characterController.ensureLoaded()
+            MainTab.LOREBOOKS -> lorebookController.ensureLoaded()
+            MainTab.PRESET -> setWebViewMode("preset")
+            MainTab.CHAT -> setWebViewMode("chat")
+            MainTab.SETTINGS -> {}
+        }
+    }
+
+    private fun openSettingsWebPanel(mode: String) {
+        inSettingsWebOverlay = true
+        panelCharacters.visibility = View.GONE
+        panelLorebooks.visibility = View.GONE
+        panelSettings.visibility = View.GONE
+        webViewHost.visibility = View.VISIBLE
+        chatToolbar.visibility = View.GONE
+        btnExitRawMode.visibility = View.VISIBLE
+        mainTabs.visibility = if (mode == "raw") View.GONE else View.VISIBLE
+        setWebViewMode(mode)
+    }
+
+    private fun setWebViewMode(mode: String) {
+        activeWebViewMode = mode
+        if (webBridgeReady) {
+            callBridge("window.__stCardStudioBridge?.setMode(${JSONObject.quote(mode)});")
+        }
+    }
+
+    private fun openCharacterInChat(avatar: String, name: String) {
+        chatActiveCharacter.text = name.ifBlank { "Trò chuyện" }
+        selectMainTab(MainTab.CHAT)
+        if (webBridgeReady) {
+            pendingChatAvatar = null
+            callBridge("window.__stCardStudioBridge?.openCharacterChat(${JSONObject.quote(avatar)});")
+        } else {
+            pendingChatAvatar = avatar
+            Toast.makeText(this, "Đang kết nối phiên trò chuyện...", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun callBridge(js: String) {
+        if (isFinishing || isDestroyed) return
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun launchNativeImport(target: NativeImportTarget) {
+        pendingImportTarget = target
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            nativeImportLauncher.launch(Intent.createChooser(intent, "Chọn tệp để nhập"))
+        } catch (e: Exception) {
+            pendingImportTarget = null
+            Toast.makeText(this, "Không thể mở trình chọn tệp: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun resolveFileName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "import.json"
+    }
+
+    private fun showDiagnosticsDialog() {
+        val saved = try { JSONArray(DiagnosticStore.snapshot(applicationContext)) }
+        catch (_: Exception) { JSONArray() }
+        val items = mutableListOf<String>()
+        for (index in maxOf(0, saved.length() - 35) until saved.length()) {
+            val item = saved.optJSONObject(index) ?: continue
+            if (item.optString("level") !in listOf("error", "warn")) continue
+            val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                .format(java.util.Date(item.optLong("timestamp")))
+            items.add("[$at] [${item.optString("source")}] ${item.optString("message")}")
+        }
+        val report = if (items.isEmpty()) "Chưa có nhật ký lỗi được ghi nhận."
+        else items.joinToString("\n\n")
+        AlertDialog.Builder(this)
+            .setTitle("Nhật ký gỡ lỗi")
+            .setMessage(report)
+            .setPositiveButton("Sao chép") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Nhật ký gỡ lỗi", report))
+                Toast.makeText(this, "Đã sao chép nhật ký.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    inner class CardStudioHostInterface {
+        @JavascriptInterface
+        fun onWebViewReady() {
+            runOnUiThread {
+                webBridgeReady = true
+                callBridge("window.__stCardStudioBridge?.setMode(${JSONObject.quote(activeWebViewMode)});")
+                val pending = pendingChatAvatar
+                if (!pending.isNullOrBlank()) {
+                    pendingChatAvatar = null
+                    callBridge("window.__stCardStudioBridge?.openCharacterChat(${JSONObject.quote(pending)});")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onActiveCharacterChanged(name: String, avatar: String) {
+            runOnUiThread {
+                chatActiveCharacter.text = if (name.isNotBlank()) name else "Trò chuyện"
+            }
+        }
+
+        @JavascriptInterface
+        fun onBridgeResult(action: String, ok: Boolean, detail: String) {
+            runOnUiThread {
+                if (!ok && detail.isNotBlank()) {
+                    Toast.makeText(this@MainActivity, detail, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
-        // Prefer retaining the renderer during an active streamed generation.
-        // Android may still reclaim the process under severe memory pressure.
-        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT,true)
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -107,8 +417,6 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_DEFAULT
             textZoom = 100
-
-            // Enable local storage for SillyTavern
             javaScriptCanOpenWindowsAutomatically = true
         }
 
@@ -124,6 +432,7 @@ class MainActivity : AppCompatActivity() {
                 injectCharacterStudio(view)
                 injectLorebookStudio(view)
                 injectExtensionStudio(view)
+                injectCardStudioBridge(view)
             }
 
             override fun onReceivedError(
@@ -134,23 +443,20 @@ class MainActivity : AppCompatActivity() {
                 super.onReceivedError(view, request, error)
                 val failedUrl = request?.url?.toString() ?: ""
                 val errorCode = error?.errorCode ?: -1
-                DiagnosticStore.record(applicationContext, "error", "webview",
+                DiagnosticStore.record(
+                    applicationContext, "error", "webview",
                     "Lỗi tải tài nguyên (mã " + errorCode + "): " +
                         (error?.description?.toString() ?: "Không có mô tả từ WebView"),
                     failedUrl,
-                    org.json.JSONObject()
+                    JSONObject()
                         .put("url", failedUrl)
                         .put("method", request?.method ?: "không rõ")
                         .put("errorCode", errorCode)
                         .put("mainFrame", request?.isForMainFrame ?: false)
-                        .put("resourceType", resourceTypeFromUrl(failedUrl)))
+                        .put("resourceType", resourceTypeFromUrl(failedUrl))
+                )
                 if (request?.isForMainFrame == true) {
-                    // Server might have stopped, show error
-                    view?.loadData(
-                        getErrorHtml(),
-                        "text/html",
-                        "UTF-8"
-                    )
+                    view?.loadData(getErrorHtml(), "text/html", "UTF-8")
                 }
             }
 
@@ -161,16 +467,17 @@ class MainActivity : AppCompatActivity() {
                 val status = response?.statusCode ?: 0
                 if (status >= 400) {
                     val failedUrl = request?.url?.toString() ?: ""
-                    DiagnosticStore.record(applicationContext, "warn", "http",
-                        "HTTP " + status + " " +
-                            (response?.reasonPhrase ?: "Không rõ nguyên nhân"),
+                    DiagnosticStore.record(
+                        applicationContext, "warn", "http",
+                        "HTTP " + status + " " + (response?.reasonPhrase ?: "Không rõ nguyên nhân"),
                         failedUrl,
-                        org.json.JSONObject()
+                        JSONObject()
                             .put("url", failedUrl)
                             .put("httpStatus", status)
                             .put("method", request?.method ?: "không rõ")
                             .put("mainFrame", request?.isForMainFrame ?: false)
-                            .put("resourceType", resourceTypeFromUrl(failedUrl)))
+                            .put("resourceType", resourceTypeFromUrl(failedUrl))
+                    )
                 }
             }
 
@@ -179,7 +486,6 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val url = request?.url?.toString() ?: return false
-                // Keep SillyTavern URLs in WebView, open others externally
                 if (url.contains("127.0.0.1") || url.contains("localhost")) {
                     return false
                 }
@@ -188,35 +494,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Register JavaScript interface for downloads
         webView.addJavascriptInterface(DownloadInterface(), "AndroidDownload")
         webView.addJavascriptInterface(AndroidDiagnosticsBridge(applicationContext), "STAndroidDiagnostics")
+        webView.addJavascriptInterface(CardStudioHostInterface(), "STCardStudioHost")
         webView.addJavascriptInterface(AndroidGenerationBridge(applicationContext) { active ->
-            backgroundGenerationActive=active
+            backgroundGenerationActive = active
             if (!activityResumed) {
-                // Keep WebView processing its stream while the user presses
-                // Home; restore the usual lifecycle after generation ends.
                 if (active && webViewSuspended) {
                     webView.onResume()
-                    webViewSuspended=false
+                    webViewSuspended = false
                 } else if (!active && !webViewSuspended) {
                     webView.onPause()
-                    webViewSuspended=true
+                    webViewSuspended = true
                 }
             }
         }, "STAndroidGeneration")
         speechBridge = AndroidSpeechBridge(applicationContext) { utteranceId, success, reason ->
             if (!isFinishing && !isDestroyed) {
                 val js = "window.__stAndroidTtsComplete?.(" +
-                    org.json.JSONObject.quote(utteranceId) + "," + success + "," +
-                    org.json.JSONObject.quote(reason) + ");"
+                    JSONObject.quote(utteranceId) + "," + success + "," +
+                    JSONObject.quote(reason) + ");"
                 webView.evaluateJavascript(js, null)
             }
         }.also { bridge ->
             webView.addJavascriptInterface(bridge, "STAndroidTTS")
         }
 
-        // Handle regular URL downloads via DownloadManager
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             try {
                 val request = DownloadManager.Request(Uri.parse(url))
@@ -224,14 +527,14 @@ class MainActivity : AppCompatActivity() {
                 val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
                 request.addRequestHeader("User-Agent", userAgent)
                 request.setTitle(fileName)
-                request.setDescription("正在下载...")
+                request.setDescription("Đang tải xuống...")
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 dm.enqueue(request)
-                Toast.makeText(this, "下载中: $fileName", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Đang tải: $fileName", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                Toast.makeText(this, "下载失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Tải thất bại: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -245,22 +548,19 @@ class MainActivity : AppCompatActivity() {
                         ConsoleMessage.MessageLevel.LOG -> "log"
                         else -> "info"
                     }
-                    DiagnosticStore.record(applicationContext, level, "webview",
-                        message.message() ?: "", "${message.sourceId()}:${message.lineNumber()}")
+                    DiagnosticStore.record(
+                        applicationContext, level, "webview",
+                        message.message() ?: "", "${message.sourceId()}:${message.lineNumber()}"
+                    )
                 }
                 return super.onConsoleMessage(message)
             }
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progressBar.progress = newProgress
-                if (newProgress < 100) {
-                    progressBar.visibility = View.VISIBLE
-                } else {
-                    progressBar.visibility = View.GONE
-                }
+                progressBar.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
             }
 
-            // Handle file uploads (character cards, backgrounds, world books, etc.)
             override fun onShowFileChooser(
                 webView: WebView?,
                 callback: ValueCallback<Array<Uri>>?,
@@ -269,41 +569,33 @@ class MainActivity : AppCompatActivity() {
                 fileUploadCallback?.onReceiveValue(null)
                 fileUploadCallback = callback
                 try {
-                    // Always use */* so the user can pick ANY file type.
-                    // SillyTavern character cards can be .png or .json;
-                    // world books are .json; backgrounds are images.
-                    // Restricting MIME type causes files to be invisible.
                     val contentIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        // Support multiple selection if requested
                         if (params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
                             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                         }
                     }
-
-                    val chooserIntent = Intent.createChooser(contentIntent, "\u9009\u62e9\u6587\u4ef6")
+                    val chooserIntent = Intent.createChooser(contentIntent, "Chọn tệp")
                     fileChooserLauncher.launch(chooserIntent)
                 } catch (e: Exception) {
-                    // Fallback: try simpler ACTION_GET_CONTENT
                     try {
                         val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = "*/*"
                         }
-                        fileChooserLauncher.launch(Intent.createChooser(fallback, "\u9009\u62e9\u6587\u4ef6"))
+                        fileChooserLauncher.launch(Intent.createChooser(fallback, "Chọn tệp"))
                     } catch (e2: Exception) {
                         fileUploadCallback?.onReceiveValue(null)
                         fileUploadCallback = null
-                        Toast.makeText(this@MainActivity, "\u65e0\u6cd5\u6253\u5f00\u6587\u4ef6\u9009\u62e9\u5668", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "Không thể mở trình chọn tệp", Toast.LENGTH_SHORT).show()
                         return false
                     }
                 }
                 return true
             }
 
-            // Handle fullscreen video/content
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 customView = view
                 customViewCallback = callback
@@ -323,8 +615,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Accessibility layer is APK-only. The SillyTavern browser UI itself
-    // remains unmodified, and its dynamic buttons are relabeled in-place.
+    private fun injectCardStudioBridge(view: WebView?) {
+        view ?: return
+        try {
+            val script = assets.open("st-card-studio-bridge.js")
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            view.evaluateJavascript(script, null)
+        } catch (error: Exception) {
+            android.util.Log.e("CardStudioBridge", "Unable to inject bridge", error)
+        }
+    }
+
     private fun injectAndroidAccessibility(view: WebView?) {
         view ?: return
         try {
@@ -336,19 +637,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Connect SillyTavern's generation lifecycle to the foreground service.
     private fun injectBackgroundGeneration(view: WebView?) {
         view ?: return
         try {
             val script = assets.open("st-background-generation.js")
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }
-            view.evaluateJavascript(script,null)
+            view.evaluateJavascript(script, null)
         } catch (error: Exception) {
-            android.util.Log.e("BackgroundGeneration","Unable to install generation bridge",error)
+            android.util.Log.e("BackgroundGeneration", "Unable to install generation bridge", error)
         }
     }
 
-    // Android-only Preset UI, backed by the original SillyTavern controls.
     private fun injectPresetStudio(view: WebView?) {
         view ?: return
         try {
@@ -360,7 +659,7 @@ class MainActivity : AppCompatActivity() {
                 "if (document.getElementById('st-preset-studio-style')) return;" +
                 "var style = document.createElement('style');" +
                 "style.id = 'st-preset-studio-style';" +
-                "style.textContent = " + org.json.JSONObject.quote(css) + ";" +
+                "style.textContent = " + JSONObject.quote(css) + ";" +
                 "document.head.appendChild(style);" +
                 "})();"
             val features = assets.open("st-preset-features.js")
@@ -371,7 +670,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Native-backed Character Studio. Never clones chat or editor controls.
     private fun injectCharacterStudio(view: WebView?) {
         view ?: return
         try {
@@ -383,7 +681,7 @@ class MainActivity : AppCompatActivity() {
                 "if (document.getElementById('st-character-studio-style')) return;" +
                 "var style = document.createElement('style');" +
                 "style.id = 'st-character-studio-style';" +
-                "style.textContent = " + org.json.JSONObject.quote(css) + ";" +
+                "style.textContent = " + JSONObject.quote(css) + ";" +
                 "document.head.appendChild(style);" +
                 "})();"
             view.evaluateJavascript(styleCode + "\n" + js, null)
@@ -392,7 +690,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Android-only Lorebook presentation using the native World Info editor.
     private fun injectLorebookStudio(view: WebView?) {
         view ?: return
         try {
@@ -404,7 +701,7 @@ class MainActivity : AppCompatActivity() {
                 "if (document.getElementById('st-lorebook-studio-style')) return;" +
                 "var style = document.createElement('style');" +
                 "style.id = 'st-lorebook-studio-style';" +
-                "style.textContent = " + org.json.JSONObject.quote(css) + ";" +
+                "style.textContent = " + JSONObject.quote(css) + ";" +
                 "document.head.appendChild(style);" +
                 "})();"
             view.evaluateJavascript(styleCode + "\n" + js, null)
@@ -413,7 +710,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // A compact extension list that delegates to native SillyTavern actions.
     private fun injectExtensionStudio(view: WebView?) {
         view ?: return
         try {
@@ -425,7 +721,7 @@ class MainActivity : AppCompatActivity() {
                 "if (document.getElementById('st-extension-studio-style')) return;" +
                 "var style = document.createElement('style');" +
                 "style.id = 'st-extension-studio-style';" +
-                "style.textContent = " + org.json.JSONObject.quote(css) + ";" +
+                "style.textContent = " + JSONObject.quote(css) + ";" +
                 "document.head.appendChild(style);" +
                 "})();"
             view.evaluateJavascript(styleCode + "\n" + js, null)
@@ -434,7 +730,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Insert before other studio scripts so their startup errors are observable.
     private fun injectDebugPanel(view: WebView?) {
         view ?: return
         try {
@@ -446,23 +741,22 @@ class MainActivity : AppCompatActivity() {
                 "if (document.getElementById('st-debug-panel-style')) return;" +
                 "var style = document.createElement('style');" +
                 "style.id = 'st-debug-panel-style';" +
-                "style.textContent = " + org.json.JSONObject.quote(css) + ";" +
+                "style.textContent = " + JSONObject.quote(css) + ";" +
                 "document.head.appendChild(style);" +
                 "})();"
             view.evaluateJavascript(styleJs + "\n" + script, null)
         } catch (error: Exception) {
-            DiagnosticStore.record(applicationContext, "error", "android",
-                "Không thể khởi tạo bảng gỡ lỗi: " + (error.message ?: ""), "MainActivity")
+            DiagnosticStore.record(
+                applicationContext, "error", "android",
+                "Không thể khởi tạo bảng gỡ lỗi: " + (error.message ?: ""), "MainActivity"
+            )
             android.util.Log.e("DebugPanel", "Cannot inject debug panel", error)
         }
     }
 
-    // WebView does not expose the DOM element in its network callbacks.
-    // Keep the actual URL and HTTP/error codes; JS resource errors supply
-    // the original HTML attribute and element id/class when available.
     private fun resourceTypeFromUrl(url: String): String {
         val path = try { Uri.parse(url).path?.lowercase() ?: "" }
-            catch (_: Exception) { "" }
+        catch (_: Exception) { "" }
         return when {
             path.endsWith(".js") || path.endsWith(".mjs") -> "JavaScript"
             path.endsWith(".css") -> "CSS"
@@ -480,19 +774,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun injectMobileOptimizations(view: WebView?) {
         view ?: return
-
-        // Inject mobile-friendly CSS
         val css = """
-            /* ===== SillyTavern Mobile Optimization ===== */
-
-            /* Prevent horizontal overflow */
             html, body {
                 overflow-x: hidden !important;
                 -webkit-overflow-scrolling: touch !important;
                 overscroll-behavior: contain !important;
             }
-
-            /* Make top bar more compact on mobile */
             #top-bar, .topBar {
                 flex-wrap: nowrap !important;
                 overflow-x: auto !important;
@@ -500,45 +787,34 @@ class MainActivity : AppCompatActivity() {
                 gap: 2px !important;
                 padding: 4px 8px !important;
             }
-
-            /* Smaller top icons for mobile */
             #top-bar .fa-solid, #top-bar .fa-fw,
             #top-settings-holder .fa-solid, #top-settings-holder .fa-fw,
             .topBar i {
                 font-size: 16px !important;
             }
-
             #top-bar button, #top-settings-holder button,
             .topBar button {
                 padding: 6px !important;
                 min-width: 32px !important;
                 min-height: 32px !important;
             }
-
-            /* Chat area takes full width */
             #chat {
                 max-width: 100% !important;
                 padding: 8px !important;
             }
-
-            /* Chat messages better spacing */
             .mes {
                 padding: 10px 12px !important;
                 margin: 4px 0 !important;
                 border-radius: 12px !important;
             }
-
             .mes_text {
                 font-size: 15px !important;
                 line-height: 1.5 !important;
             }
-
-            /* Input area optimization */
             #send_form, #form_sheld {
                 padding: 6px 8px !important;
                 gap: 4px !important;
             }
-
             #send_textarea {
                 font-size: 16px !important;
                 min-height: 40px !important;
@@ -546,28 +822,20 @@ class MainActivity : AppCompatActivity() {
                 border-radius: 20px !important;
                 padding: 10px 16px !important;
             }
-
-            /* Send button bigger touch target */
             #send_but, .send_button {
                 min-width: 44px !important;
                 min-height: 44px !important;
                 border-radius: 50% !important;
             }
-
-            /* Side panels take full screen on mobile */
             #left-nav-panel, #right-nav-panel,
             .drawer-content {
                 width: 100vw !important;
                 max-width: 100vw !important;
             }
-
-            /* Character list better touch targets */
             .character_select, .bogus_folder_select {
                 padding: 10px 12px !important;
                 min-height: 60px !important;
             }
-
-            /* Popup/dialog improvements for mobile */
             .popup, .dialogue_popup, dialog {
                 width: 95vw !important;
                 max-width: 95vw !important;
@@ -575,18 +843,12 @@ class MainActivity : AppCompatActivity() {
                 margin: auto !important;
                 border-radius: 16px !important;
             }
-
-            /* Settings panels full width */
             .range-block, .wide100p {
                 max-width: 100% !important;
             }
-
-            /* Hide some desktop-only elements to save space */
             #version_display_welcome {
                 font-size: 14px !important;
             }
-
-            /* Scrollbar thin on mobile */
             ::-webkit-scrollbar {
                 width: 3px !important;
             }
@@ -594,48 +856,34 @@ class MainActivity : AppCompatActivity() {
                 background: rgba(255,255,255,0.15) !important;
                 border-radius: 2px !important;
             }
-
-            /* Bottom input area safe area for phones with gesture nav */
             #form_sheld {
                 padding-bottom: max(6px, env(safe-area-inset-bottom)) !important;
             }
         """.trimIndent().replace("\n", " ").replace("\"", "\\\"")
 
-        // Inject JS to add the CSS and improve touch behavior
         val js = """
             (function() {
                 if (document.getElementById('st-mobile-css')) return;
-
                 var style = document.createElement('style');
                 style.id = 'st-mobile-css';
                 style.textContent = "$css";
                 document.head.appendChild(style);
-
-                // Add viewport meta if missing
                 if (!document.querySelector('meta[name=viewport]')) {
                     var meta = document.createElement('meta');
                     meta.name = 'viewport';
                     meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
                     document.head.appendChild(meta);
                 }
-
-                // Prevent pull-to-refresh in the WebView
                 document.body.style.overscrollBehavior = 'contain';
-
-                // Fix: make sure chat scrolls smoothly
                 var chat = document.getElementById('chat');
                 if (chat) {
                     chat.style.webkitOverflowScrolling = 'touch';
                     chat.style.overscrollBehavior = 'contain';
                 }
-
-                console.log('[SillyTavern App] Mobile optimizations injected');
             })();
         """.trimIndent()
 
         view.evaluateJavascript(js, null)
-
-        // Inject download interceptor
         injectDownloadInterceptor(view)
     }
 
@@ -645,8 +893,6 @@ class MainActivity : AppCompatActivity() {
             (function() {
                 if (window._downloadInterceptorInstalled) return;
                 window._downloadInterceptorInstalled = true;
-
-                // Intercept <a> element click with blob URL + download attribute
                 var origCreateElement = document.createElement.bind(document);
                 document.createElement = function(tag) {
                     var el = origCreateElement(tag);
@@ -654,7 +900,6 @@ class MainActivity : AppCompatActivity() {
                         var origClick = el.click.bind(el);
                         el.click = function() {
                             if (el.href && el.href.startsWith('blob:') && el.download) {
-                                // Intercept blob download
                                 var fileName = el.download || 'download';
                                 fetch(el.href).then(function(r) { return r.blob(); }).then(function(blob) {
                                     var reader = new FileReader();
@@ -665,10 +910,7 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     };
                                     reader.readAsDataURL(blob);
-                                }).catch(function(e) {
-                                    console.error('Download intercept failed:', e);
-                                    origClick();
-                                });
+                                }).catch(function() { origClick(); });
                                 return;
                             }
                             origClick();
@@ -676,8 +918,6 @@ class MainActivity : AppCompatActivity() {
                     }
                     return el;
                 };
-
-                // Also intercept window.saveAs / FileSaver.js if used
                 if (!window._origSaveAs && window.saveAs) {
                     window._origSaveAs = window.saveAs;
                     window.saveAs = function(blob, fileName) {
@@ -691,8 +931,6 @@ class MainActivity : AppCompatActivity() {
                         reader.readAsDataURL(blob);
                     };
                 }
-
-                // Intercept URL.createObjectURL to track blob URLs
                 var origCreateObjectURL = URL.createObjectURL.bind(URL);
                 var blobMap = {};
                 URL.createObjectURL = function(blob) {
@@ -700,8 +938,6 @@ class MainActivity : AppCompatActivity() {
                     blobMap[url] = blob;
                     return url;
                 };
-
-                // Listen for click on existing <a> elements with download attr
                 document.addEventListener('click', function(e) {
                     var a = e.target.closest('a[download]');
                     if (a && a.href && a.href.startsWith('blob:')) {
@@ -709,7 +945,7 @@ class MainActivity : AppCompatActivity() {
                         e.stopPropagation();
                         var fileName = a.download || 'download';
                         var blob = blobMap[a.href];
-                        if (blob) {
+                        var handleBlob = function(b) {
                             var reader = new FileReader();
                             reader.onloadend = function() {
                                 var base64 = reader.result.split(',')[1] || '';
@@ -717,26 +953,14 @@ class MainActivity : AppCompatActivity() {
                                     window.AndroidDownload.saveFile(base64, fileName);
                                 }
                             };
-                            reader.readAsDataURL(blob);
-                        } else {
-                            fetch(a.href).then(function(r) { return r.blob(); }).then(function(b) {
-                                var reader = new FileReader();
-                                reader.onloadend = function() {
-                                    var base64 = reader.result.split(',')[1] || '';
-                                    if (window.AndroidDownload) {
-                                        window.AndroidDownload.saveFile(base64, fileName);
-                                    }
-                                };
-                                reader.readAsDataURL(b);
-                            });
-                        }
+                            reader.readAsDataURL(b);
+                        };
+                        if (blob) handleBlob(blob);
+                        else fetch(a.href).then(function(r) { return r.blob(); }).then(handleBlob);
                     }
                 }, true);
-
-                console.log('[SillyTavern App] Download interceptor installed');
             })();
         """.trimIndent()
-
         view.evaluateJavascript(downloadJs, null)
     }
 
@@ -749,8 +973,8 @@ class MainActivity : AppCompatActivity() {
             <style>
                 body {
                     font-family: sans-serif;
-                    background: #1a1a2e;
-                    color: #e0e0e0;
+                    background: #0f172a;
+                    color: #f1f5f9;
                     display: flex;
                     flex-direction: column;
                     align-items: center;
@@ -761,54 +985,29 @@ class MainActivity : AppCompatActivity() {
                     box-sizing: border-box;
                     text-align: center;
                 }
-                h1 { color: #ff6b6b; font-size: 24px; }
-                p { font-size: 16px; line-height: 1.6; color: #aaa; }
-                .code {
-                    background: #0d0d1a;
-                    padding: 12px 16px;
-                    border-radius: 8px;
-                    font-family: monospace;
-                    font-size: 14px;
-                    color: #4ecdc4;
-                    margin: 16px 0;
-                    word-break: break-all;
-                }
+                h1 { color: #f87171; font-size: 22px; }
+                p { font-size: 15px; line-height: 1.6; color: #94a3b8; }
                 button {
-                    background: #4ecdc4;
-                    color: #1a1a2e;
+                    background: #0284c7;
+                    color: #ffffff;
                     border: none;
-                    padding: 14px 32px;
-                    border-radius: 12px;
-                    font-size: 16px;
+                    padding: 12px 28px;
+                    border-radius: 10px;
+                    font-size: 15px;
                     font-weight: bold;
-                    margin-top: 20px;
-                    cursor: pointer;
+                    margin-top: 16px;
                 }
             </style>
         </head>
         <body>
             <h1>Không thể kết nối SillyTavern</h1>
             <p>Máy chủ SillyTavern trong ứng dụng không phản hồi.</p>
-            <div class="code" id="native-error">Mở lại ứng dụng nếu lỗi vẫn tiếp diễn.</div>
             <button onclick="location.reload()">Kết nối lại</button>
-            <button onclick="document.getElementById('diagnostics').hidden = !document.getElementById('diagnostics').hidden">Xem nhật ký lỗi</button>
-            <pre id="diagnostics" hidden style="max-width:100%;overflow:auto;white-space:pre-wrap;text-align:left"></pre>
-            <script>
-            try {
-                var messages = JSON.parse(window.STAndroidDiagnostics.getLogs());
-                document.getElementById('diagnostics').textContent = messages
-                    .filter(function(e){return e.level === 'error' || e.level === 'warn'})
-                    .slice(-25).map(function(e){
-                        return new Date(e.timestamp).toLocaleString() + ' [' + e.source + '] ' + e.message;
-                    }).join('\n') || 'Chưa có nhật ký lỗi.';
-            } catch(e) {}
-            </script>
         </body>
         </html>
         """.trimIndent()
     }
 
-    // JavaScript interface for saving downloaded files
     inner class DownloadInterface {
         @JavascriptInterface
         fun saveFile(base64Data: String, fileName: String) {
@@ -821,7 +1020,6 @@ class MainActivity : AppCompatActivity() {
                     )
                     if (!downloadsDir.exists()) downloadsDir.mkdirs()
 
-                    // Avoid overwriting: append timestamp if file exists
                     var targetFile = File(downloadsDir, fileName)
                     if (targetFile.exists()) {
                         val name = fileName.substringBeforeLast('.', fileName)
@@ -834,7 +1032,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         Toast.makeText(
                             this@MainActivity,
-                            "已保存到下载目录: ${targetFile.name}",
+                            "Đã lưu: ${targetFile.name}",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -842,7 +1040,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         Toast.makeText(
                             this@MainActivity,
-                            "保存失败: ${e.message}",
+                            "Lưu thất bại: ${e.message}",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -852,14 +1050,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        // Handle back button: go back in WebView history
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (customView != null) {
                 webView.webChromeClient?.onHideCustomView()
                 return true
             }
-            if (webView.canGoBack()) {
+            if (inSettingsWebOverlay) {
+                inSettingsWebOverlay = false
+                btnExitRawMode.visibility = View.GONE
+                mainTabs.visibility = View.VISIBLE
+                selectMainTab(MainTab.SETTINGS)
+                return true
+            }
+            if (currentTab == MainTab.CHAT && webView.canGoBack()) {
                 webView.goBack()
+                return true
+            }
+            if (currentTab != MainTab.CHARACTERS) {
+                selectMainTab(MainTab.CHARACTERS)
                 return true
             }
         }
@@ -868,22 +1076,23 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        activityResumed=false
+        activityResumed = false
         if (!backgroundGenerationActive) {
             webView.onPause()
-            webViewSuspended=true
+            webViewSuspended = true
         }
     }
 
     override fun onResume() {
         super.onResume()
-        activityResumed=true
+        activityResumed = true
         webView.onResume()
-        webViewSuspended=false
+        webViewSuspended = false
     }
 
     override fun onDestroy() {
-        NodeService.setGenerationActive(applicationContext,false)
+        mainScope.cancel()
+        NodeService.setGenerationActive(applicationContext, false)
         speechBridge?.shutdown()
         webView.destroy()
         super.onDestroy()

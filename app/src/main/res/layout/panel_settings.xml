@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/cs_bg_slate_900"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_cs_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/settings_screen_heading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="Cài đặt"
+                android:textColor="@color/cs_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/settings_group_st_heading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="SillyTavern"
+                android:textColor="@color/cs_text_secondary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_setting_persona"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="8dp"
+                android:gravity="start|center_vertical"
+                android:text="Hồ sơ Người dùng"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <Button
+                android:id="@+id/btn_setting_api"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="8dp"
+                android:gravity="start|center_vertical"
+                android:text="Thiết lập API"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <Button
+                android:id="@+id/btn_setting_extensions"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="12dp"
+                android:gravity="start|center_vertical"
+                android:text="Tiện ích mở rộng"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <TextView
+                android:id="@+id/settings_group_app_heading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="Ứng dụng &amp; Gỡ lỗi"
+                android:textColor="@color/cs_text_secondary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_setting_raw_st"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="8dp"
+                android:gravity="start|center_vertical"
+                android:text="Mở giao diện SillyTavern gốc"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_accent_sky" />
+
+            <Button
+                android:id="@+id/btn_setting_android_app"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="8dp"
+                android:gravity="start|center_vertical"
+                android:text="Cài đặt ứng dụng Android"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_primary" />
+
+            <Button
+                android:id="@+id/btn_setting_diagnostics"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:gravity="start|center_vertical"
+                android:text="Nhật ký gỡ lỗi"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_text_secondary" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

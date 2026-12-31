@@ -9,6 +9,7 @@ on:
       - feat/character-editor-compact-menu
       - feat/a11y-drawers-and-background-generation
       - fix/preset-heading-switch-assembled-sections
+      - feat/card-studio-native-ui
 
 permissions:
   contents: read

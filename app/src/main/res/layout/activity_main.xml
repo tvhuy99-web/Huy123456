@@ -1,28 +1,176 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark">
+    android:background="@color/cs_bg_slate_900">
 
-    <WebView
-        android:id="@+id/webview"
+    <LinearLayout
+        android:id="@+id/card_studio_root"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:overScrollMode="never" />
+        android:orientation="vertical">
 
-    <!-- Loading progress bar at top -->
-    <ProgressBar
-        android:id="@+id/progress_bar"
-        style="@android:style/Widget.ProgressBar.Horizontal"
-        android:layout_width="match_parent"
-        android:layout_height="3dp"
-        android:layout_gravity="top"
-        android:max="100"
-        android:progressTint="@color/accent"
-        android:visibility="gone" />
+        <LinearLayout
+            android:id="@+id/cs_top_header"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/cs_bg_slate_800"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp">
 
-    <!-- Container for fullscreen content (e.g. fullscreen video) -->
+            <TextView
+                android:id="@+id/cs_brand_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="SillyTavern Card Studio"
+                android:textColor="@color/cs_text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_exit_raw_mode"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="Quay lại Card Studio"
+                android:textAllCaps="false"
+                android:textColor="@color/cs_accent_sky"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/cs_main_tabs"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:background="@color/cs_bg_slate_800"
+            android:contentDescription="Điều hướng chính"
+            app:tabIndicatorColor="@color/cs_accent_sky"
+            app:tabIndicatorHeight="3dp"
+            app:tabMode="scrollable"
+            app:tabPaddingEnd="14dp"
+            app:tabPaddingStart="14dp"
+            app:tabSelectedTextColor="@color/cs_accent_sky"
+            app:tabTextAppearance="@style/TextAppearance.Material3.LabelLarge"
+            app:tabTextColor="@color/cs_text_secondary" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/cs_bg_slate_700" />
+
+        <FrameLayout
+            android:id="@+id/cs_content_container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/webview_host"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/chat_toolbar"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="@color/cs_bg_slate_800"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="10dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/chat_active_character"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Trò chuyện"
+                        android:textColor="@color/cs_text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_chat_new"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="8dp"
+                        android:text="Mới"
+                        android:textAllCaps="false"
+                        android:textColor="@color/cs_accent_sky"
+                        android:contentDescription="Bắt đầu cuộc trò chuyện mới" />
+
+                    <Button
+                        android:id="@+id/btn_chat_history"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="8dp"
+                        android:text="Lịch sử"
+                        android:textAllCaps="false"
+                        android:textColor="@color/cs_text_primary"
+                        android:contentDescription="Mở lịch sử trò chuyện" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <WebView
+                        android:id="@+id/webview"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:overScrollMode="never" />
+
+                    <ProgressBar
+                        android:id="@+id/progress_bar"
+                        style="@android:style/Widget.ProgressBar.Horizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="3dp"
+                        android:layout_gravity="top"
+                        android:max="100"
+                        android:progressTint="@color/cs_accent_sky"
+                        android:visibility="gone" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <include
+                android:id="@+id/panel_characters"
+                layout="@layout/panel_characters"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <include
+                android:id="@+id/panel_lorebooks"
+                layout="@layout/panel_lorebooks"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <include
+                android:id="@+id/panel_settings"
+                layout="@layout/panel_settings"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
     <FrameLayout
         android:id="@+id/fullscreen_container"
         android:layout_width="match_parent"
