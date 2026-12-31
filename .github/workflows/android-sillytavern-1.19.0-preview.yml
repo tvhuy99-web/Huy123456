@@ -40,7 +40,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
 
       - name: Set up Gradle 8.5
         uses: gradle/actions/setup-gradle@v4
@@ -60,13 +59,16 @@ jobs:
           node tests/a11y-smoke.mjs
           node tests/preset-studio-smoke.mjs
 
+      - name: Resolve Android SDK directory
+        run: echo "ANDROID_SDK_DIR=$ANDROID_HOME" >> "$GITHUB_ENV"
+
       - name: Cache Android SDK 34
         id: cache-android-sdk
         uses: actions/cache@v4
         with:
           path: |
-            ${{ env.ANDROID_HOME }}/platforms/android-34
-            ${{ env.ANDROID_HOME }}/build-tools/34.0.0
+            ${{ env.ANDROID_SDK_DIR }}/platforms/android-34
+            ${{ env.ANDROID_SDK_DIR }}/build-tools/34.0.0
           key: android-sdk-34-bt34.0.0-v1
 
       - name: Install Android SDK 34
