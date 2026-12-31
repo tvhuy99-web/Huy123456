@@ -1,29 +1,54 @@
-/*
- * SillyTavern Android Debug Panel: Console, outgoing Prompts and Raw Response.
- * Inspired by the reference Card Studio disclosure/section layout, but uses
- * the actual SillyTavern 1.19.0 Chat Completion fetch boundary.
- * Private, bounded in-memory prompt/response capture. No network telemetry.
- */
 (() => {
     'use strict';
     if (window.__stDebugPanelReady) return;
     window.__stDebugPanelReady = true;
 
     const MAX_TURNS = 18;
+    const MAX_NETWORK = 30;
     const MAX_PROMPT = 480000;
     const MAX_RAW = 400000;
-    const MAX_CONSOLE = 200000;
     const NORMAL_BUDGET = 159900;
     const IMPORTANT_BUDGET = 39900;
     const COALESCE_WINDOW_MS = 300000;
+
     const hasNativeStore = () => typeof window.STAndroidDiagnostics?.recordClientEvent === 'function';
+
     const state = {
-        logs: [], turns: [], counter: 0,
-        tab: 'console', filter: 'all', search: '', logLimit: 5,
-        turnLimit: 3, rawLimit: 3, errors: 0
+        logs: [],
+        turns: [],
+        networkLogs: [],
+        counter: 0,
+        filter: 'all',
+        search: '',
+        logLimit: 15,
+        turnLimit: 3,
+        rawLimit: 3,
+        netLimit: 5,
+        openGroups: {
+            console: true,
+            prompts: false,
+            raw: false,
+            summaries: false,
+            network: false,
+        },
+        pendingWorldInfo: [],
+        pendingPromptMeta: null,
+        showStateBox: false,
     };
-    let root = null, content = null, statusEl = null, liveNotice = null;
+
+    let root = null;
+    let bodyContainer = null;
+    let statusEl = null;
+    let liveNotice = null;
     let repaintTimer = null;
+    let scriptModulePromise = null;
+
+    function getScriptModule() {
+        if (!scriptModulePromise) {
+            scriptModulePromise = import(new URL('script.js', document.baseURI).href);
+        }
+        return scriptModulePromise;
+    }
 
     const node = (tag, title, className) => {
         const item = document.createElement(tag);
@@ -31,19 +56,24 @@
         if (className) item.className = className;
         return item;
     };
+
     const button = (title, fn, className) => {
         const item = node('button', title, className);
         item.type = 'button';
         item.addEventListener('click', fn);
         return item;
     };
+
     const cut = (value, length = 2000) => String(value ?? '').slice(0, length);
+
     const safeLog = value => cut(value, 12000)
         .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,"'}]+/gi, '$1[ĐÃ ẨN]')
         .replace(/([?&](?:api_key|apikey|token|key|secret|password)=)[^&#\s]+/gi, '$1[ĐÃ ẨN]')
-        .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*['"]?)[^\s,"'}]+/gi, '$1[ĐÃ ẨN]')
+        .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret|x-csrf-token)\s*[:=]\s*['"]?)[^\s,"'}]+/gi, '$1[ĐÃ ẨN]')
         .replace(/\b(?:sk|rk|sess)-[A-Za-z0-9_-]{12,}\b/gi, '[ĐÃ ẨN]');
+
     const stamp = time => new Date(time).toLocaleTimeString('vi-VN');
+
     const simplifySource = url => {
         try {
             const parsed = new URL(url, location.href);
@@ -52,109 +82,160 @@
             return cut(url, 160);
         }
     };
+
     const limitText = (text, limit) => {
         const value = String(text || '');
         return value.length > limit ? value.slice(0, limit) + '\n[Đã giới hạn nội dung để tránh đầy bộ nhớ]' : value;
     };
+
     const roleName = {
-        system: 'Hệ thống', developer: 'Nhà phát triển',
-        user: 'Người dùng', assistant: 'Trợ lý', tool: 'Công cụ'
+        system: 'Hệ thống',
+        developer: 'Nhà phát triển',
+        user: 'Người dùng',
+        assistant: 'Trợ lý',
+        tool: 'Công cụ',
     };
 
-    // In the Android APK, there is one canonical native store. The JS ring
-    // is only a fallback for browsers without the native bridge.
+    const identifierName = {
+        main: 'Main Prompt (Lời nhắc chính)',
+        nsfw: 'Auxiliary / NSFW Prompt',
+        jailbreak: 'Post-History Instructions (Jailbreak)',
+        personaDescription: 'Mô tả Hồ sơ nhân vật (Persona)',
+        charDescription: 'Mô tả nhân vật',
+        charPersonality: 'Tính cách nhân vật',
+        scenario: 'Kịch bản (Scenario)',
+        dialogueExamples: 'Ví dụ hội thoại',
+        worldInfoBefore: 'Sổ tay Thế giới (Trước nhân vật)',
+        worldInfoAfter: 'Sổ tay Thế giới (Sau nhân vật)',
+        chatHistory: 'Lịch sử trò chuyện',
+        enhanceDefinitions: 'Enhance Definitions',
+        authorsNote: 'Ghi chú tác giả (Author\'s Note)',
+    };
+
     const entrySize = item => JSON.stringify(item).length + 1;
+
     function trimBrowserLogs() {
-        for (const [critical,budget] of [[false,NORMAL_BUDGET],[true,IMPORTANT_BUDGET]]) {
-            const selected=state.logs.filter(e=>(e.level==='warn'||e.level==='error')===critical);
-            let size=selected.reduce((sum,e)=>sum+entrySize(e),0);
-            const removed=new Set();
-            for(const item of selected) {
-                if(size<=budget) break;
-                removed.add(item);size-=entrySize(item);
+        for (const [critical, budget] of [[false, NORMAL_BUDGET], [true, IMPORTANT_BUDGET]]) {
+            const selected = state.logs.filter(e => (e.level === 'warn' || e.level === 'error') === critical);
+            let size = selected.reduce((sum, e) => sum + entrySize(e), 0);
+            const removed = new Set();
+            for (const item of selected) {
+                if (size <= budget) break;
+                removed.add(item);
+                size -= entrySize(item);
             }
-            if(removed.size) state.logs=state.logs.filter(e=>!removed.has(e));
+            if (removed.size) state.logs = state.logs.filter(e => !removed.has(e));
         }
     }
-    function log(level,source,message,locationInfo='',details={}) {
-        const now=Date.now();
-        const item={
-            timestamp:now,firstTimestamp:now,lastTimestamp:now,
-            repeatCount:1,level,source,message:safeLog(message),
-            location:locationInfo?safeLog(locationInfo):''
+
+    function log(level, source, message, locationInfo = '', details = {}) {
+        const now = Date.now();
+        const item = {
+            timestamp: now,
+            firstTimestamp: now,
+            lastTimestamp: now,
+            repeatCount: 1,
+            level,
+            source,
+            message: safeLog(message),
+            location: locationInfo ? safeLog(locationInfo) : '',
         };
-        for(const key of ['url','originalUrl','resourceType','element','method',
-            'httpStatus','errorCode','mainFrame','stack']) {
-            if(details[key]!=null) item[key] = typeof details[key]==='string' ?
-                safeLog(details[key]) : details[key];
+        for (const key of ['url', 'originalUrl', 'resourceType', 'element', 'method', 'httpStatus', 'errorCode', 'mainFrame', 'stack']) {
+            if (details[key] != null) {
+                item[key] = typeof details[key] === 'string' ? safeLog(details[key]) : details[key];
+            }
         }
-        if(hasNativeStore()){
+        if (hasNativeStore()) {
             try {
-                window.STAndroidDiagnostics.recordClientEvent(level,source,item.message,
-                    item.location,JSON.stringify(details));
-            }catch(_){}
-            if(root?.open && state.tab==='console') scheduleRender();
+                window.STAndroidDiagnostics.recordClientEvent(
+                    level,
+                    source,
+                    item.message,
+                    item.location,
+                    JSON.stringify(details)
+                );
+            } catch (_) {}
+            if (root?.open && state.openGroups.console) scheduleRender();
             updateStatus();
             return;
         }
-        const sig=x=>[x.level,x.source,x.message,x.location,x.url,x.originalUrl,
-            x.resourceType,x.element,x.method,x.httpStatus,x.errorCode,x.mainFrame].join('\u001f');
-        const repeated=state.logs.slice().reverse().find(x=>sig(x)===sig(item) &&
-            now-(x.lastTimestamp||x.timestamp)<=COALESCE_WINDOW_MS);
-        if(repeated){
-            repeated.repeatCount=(repeated.repeatCount||1)+1;
-            repeated.timestamp=now;repeated.lastTimestamp=now;
-        }else state.logs.push(item);
+        const sig = x => [
+            x.level, x.source, x.message, x.location, x.url, x.originalUrl,
+            x.resourceType, x.element, x.method, x.httpStatus, x.errorCode, x.mainFrame,
+        ].join('\u001f');
+        const repeated = state.logs.slice().reverse().find(x => sig(x) === sig(item) && now - (x.lastTimestamp || x.timestamp) <= COALESCE_WINDOW_MS);
+        if (repeated) {
+            repeated.repeatCount = (repeated.repeatCount || 1) + 1;
+            repeated.timestamp = now;
+            repeated.lastTimestamp = now;
+        } else {
+            state.logs.push(item);
+        }
         trimBrowserLogs();
-        if(root?.open&&state.tab==='console') scheduleRender();
+        if (root?.open && state.openGroups.console) scheduleRender();
         updateStatus();
     }
 
-    window.addEventListener('error',event=>{
-        const element=event.target;
-        if(element && element!==window && (element.hasAttribute?.('src') ||
-            element.hasAttribute?.('href') || element.currentSrc || element.src || element.href)) {
-            const attr=element.hasAttribute?.('src')?'src':'href';
-            const originalUrl=element.getAttribute?.(attr)??'';
-            const url=element.currentSrc||element.src||element.href||originalUrl||'(không có URL)';
-            const type=element.tagName?.toLowerCase()||'tài nguyên';
-            const identifier=type+(element.id?'#'+element.id:'')+
-                (typeof element.className==='string'&&element.className.trim()?
-                    '.'+element.className.trim().split(/\s+/).slice(0,2).join('.'):'');
-            log('error','tài nguyên','Không tải được '+type+': '+url+
-                (originalUrl!==url?' (thuộc tính '+attr+'='+JSON.stringify(originalUrl)+')':''),
-                url,{url,originalUrl,resourceType:type,element:identifier});
+    window.addEventListener('error', event => {
+        const element = event.target;
+        if (element && element !== window && (element.hasAttribute?.('src') || element.hasAttribute?.('href') || element.currentSrc || element.src || element.href)) {
+            const attr = element.hasAttribute?.('src') ? 'src' : 'href';
+            const originalUrl = element.getAttribute?.(attr) ?? '';
+            const url = element.currentSrc || element.src || element.href || originalUrl || '(không có URL)';
+            const type = element.tagName?.toLowerCase() || 'tài nguyên';
+            const identifier = type + (element.id ? '#' + element.id : '') +
+                (typeof element.className === 'string' && element.className.trim()
+                    ? '.' + element.className.trim().split(/\s+/).slice(0, 2).join('.')
+                    : '');
+            log(
+                'error',
+                'tài nguyên',
+                'Không tải được ' + type + ': ' + url + (originalUrl !== url ? ' (thuộc tính ' + attr + '=' + JSON.stringify(originalUrl) + ')' : ''),
+                url,
+                { url, originalUrl, resourceType: type, element: identifier }
+            );
             return;
         }
-        const url=event.filename||'';
-        log('error','javascript',event.message||event.error?.message||'Lỗi JavaScript',
-            url?simplifySource(url)+':'+(event.lineno||'?')+':'+(event.colno||'?'):'',
-            {url,resourceType:'javascript',stack:event.error?.stack||''});
-    },true);
-    window.addEventListener('unhandledrejection',event=>{
-        const reason=event.reason;
-        log('error','promise',reason?.message||String(reason||'Lỗi bất đồng bộ'),
-            '',{resourceType:'promise',stack:reason?.stack||''});
+        const url = event.filename || '';
+        log(
+            'error',
+            'javascript',
+            event.message || event.error?.message || 'Lỗi JavaScript',
+            url ? simplifySource(url) + ':' + (event.lineno || '?') + ':' + (event.colno || '?') : '',
+            { url, resourceType: 'javascript', stack: event.error?.stack || '' }
+        );
+    }, true);
+
+    window.addEventListener('unhandledrejection', event => {
+        const reason = event.reason;
+        log(
+            'error',
+            'promise',
+            reason?.message || String(reason || 'Lỗi bất đồng bộ'),
+            '',
+            { resourceType: 'promise', stack: reason?.stack || '' }
+        );
     });
-    for(const method of ['error','warn']){
-        const original=console[method];
-        if(typeof original!=='function')continue;
-        console[method]=function(...args){
-            // WebChromeClient captures these itself, avoid duplicate entries.
-            if(!hasNativeStore()){
+
+    for (const method of ['error', 'warn']) {
+        const original = console[method];
+        if (typeof original !== 'function') continue;
+        console[method] = function (...args) {
+            if (!hasNativeStore()) {
                 try {
-                    const message=args.map(arg=>{
-                        if(arg instanceof Error)return arg.message+(arg.stack?'\n'+arg.stack:'');
-                        if(typeof arg==='string')return arg;
-                        try{return JSON.stringify(arg);}catch(_){return String(arg);}
+                    const message = args.map(arg => {
+                        if (arg instanceof Error) return arg.message + (arg.stack ? '\n' + arg.stack : '');
+                        if (typeof arg === 'string') return arg;
+                        try { return JSON.stringify(arg); } catch (_) { return String(arg); }
                     }).join(' ');
-                    log(method==='error'?'error':'warn','console',message);
-                }catch(_){}
+                    log(method === 'error' ? 'error' : 'warn', 'console', message);
+                } catch (_) {}
             }
-            return original.apply(this,args);
+            return original.apply(this, args);
         };
     }
-    window.__stDebugLog=log;
+
+    window.__stDebugLog = log;
 
     function nativeLogs() {
         try {
@@ -164,27 +245,32 @@
             return [];
         }
     }
+
     function combinedLogs() {
         const all = nativeLogs().concat(state.logs);
         const signatures = new Set();
         return all.filter(item => {
-            const sig = item.level + '|' + item.source + '|' + item.message + '|' +
-                Math.floor(Number(item.timestamp) / 1000);
+            const sig = item.level + '|' + item.source + '|' + item.message + '|' + Math.floor(Number(item.timestamp) / 1000);
             if (signatures.has(sig)) return false;
             signatures.add(sig);
             return true;
-        }).sort((a,b) => Number(b.timestamp) - Number(a.timestamp));
+        }).sort((a, b) => Number(b.timestamp) - Number(a.timestamp));
     }
+
     function updateStatus() {
         if (!statusEl) return;
-        const errors = combinedLogs().filter(x => x.level === 'error').reduce((n,e)=>n+(Number(e.repeatCount)||1),0);
-        statusEl.textContent = errors > 0 ? String(errors) + ' lỗi' : '';
+        const errors = combinedLogs()
+            .filter(x => x.level === 'error')
+            .reduce((n, e) => n + (Number(e.repeatCount) || 1), 0);
+        statusEl.textContent = errors > 0 ? String(errors) + ' Lỗi' : '';
         statusEl.hidden = errors === 0;
     }
+
     function notice(message) {
         if (!liveNotice) return;
         liveNotice.textContent = message;
     }
+
     async function copy(text, success) {
         try {
             if (navigator.clipboard?.writeText) {
@@ -195,7 +281,8 @@
                 input.style.position = 'fixed';
                 input.style.opacity = '0';
                 document.body.append(input);
-                input.focus(); input.select();
+                input.focus();
+                input.select();
                 const ok = document.execCommand('copy');
                 input.remove();
                 if (!ok) throw new Error('Không sao chép được');
@@ -207,55 +294,148 @@
         }
     }
 
-    // Extract only displayable content: never retain base64 image/audio blobs.
     function contentParts(content) {
         if (typeof content === 'string') {
-            return {text: limitText(content, 180000), parts: []};
+            return { text: limitText(content, 180000), parts: [] };
         }
         if (Array.isArray(content)) {
             const parts = [];
             for (const item of content.slice(0, 100)) {
                 if (typeof item === 'string') parts.push(limitText(item, 20000));
-                else if (item?.type === 'text' && typeof item.text === 'string')
-                    parts.push(limitText(item.text, 20000));
+                else if (item?.type === 'text' && typeof item.text === 'string') parts.push(limitText(item.text, 20000));
                 else if (item?.type?.includes('image')) parts.push('[Hình ảnh]');
                 else if (item?.type?.includes('audio')) parts.push('[Âm thanh]');
                 else if (item?.type?.includes('video')) parts.push('[Video]');
                 else parts.push('[Nội dung đa phương thức]');
             }
-            return {text: limitText(parts.join('\n'), 180000), parts};
+            return { text: limitText(parts.join('\n'), 180000), parts };
         }
-        if (content == null) return {text: '', parts: []};
+        if (content == null) return { text: '', parts: [] };
         if (typeof content === 'object' && typeof content.text === 'string') {
-            return {text: limitText(content.text, 180000), parts: []};
+            return { text: limitText(content.text, 180000), parts: [] };
         }
-        return {text: '[Nội dung đa phương thức]', parts: []};
+        return { text: '[Nội dung đa phương thức]', parts: [] };
     }
+
+    function matchWorldInfoSubSections(text, activatedEntries) {
+        if (!text || !Array.isArray(activatedEntries) || !activatedEntries.length) return [];
+        const matched = [];
+        for (const entry of activatedEntries) {
+            const body = String(entry?.content || '').trim();
+            if (!body || body.length < 4) continue;
+            if (text.includes(body) || text.includes(body.slice(0, 80))) {
+                const keys = Array.isArray(entry.key) ? entry.key.filter(Boolean).join(', ') : '';
+                const label = String(entry.comment || keys || ('UID ' + (entry.uid ?? '?'))).trim();
+                const book = entry.world ? ('[' + entry.world + '] ') : '';
+                const mode = entry.constant ? 'Hằng số' : ('Từ khóa: ' + (keys || '—'));
+                matched.push(book + label + ' (' + mode + ')\n' + body);
+            }
+        }
+        return matched;
+    }
+
     function normalizeRequest(detail) {
         const messages = Array.isArray(detail.messages) ? detail.messages : [];
+        const activatedWI = Array.isArray(detail.worldInfo) ? detail.worldInfo : [];
+        const promptMeta = Array.isArray(detail.promptMeta) ? detail.promptMeta : [];
         const sections = [];
         let remaining = MAX_PROMPT;
         const roles = {};
-        for (const message of messages.slice(0, 300)) {
+        const matchedWIContent = new Set();
+
+        if (typeof detail.prompt === 'string' && detail.prompt.trim() && messages.length === 0) {
+            const text = limitText(detail.prompt, Math.min(remaining, 180000));
+            const wiSubs = matchWorldInfoSubSections(text, activatedWI);
+            sections.push({
+                id: 'text-prompt',
+                name: 'Lời nhắc văn bản (Text Completion)',
+                role: 'system',
+                content: text,
+                subSections: wiSubs,
+                listMode: false,
+            });
+        }
+
+        messages.slice(0, 300).forEach((message, idx) => {
+            if (remaining <= 0) return;
             const role = cut(message?.role || 'unknown', 30);
             roles[role] = (roles[role] || 0) + 1;
             const parsed = contentParts(message?.content);
             const text = limitText(parsed.text, Math.min(remaining, 180000));
             remaining -= text.length;
-            if (remaining <= 0) break;
-            const name = (typeof message?.name === 'string' && message.name.trim())
-                ? cut(message.name, 80) : (roleName[role] || role) + ' #' + roles[role];
+
+            const metaItem = promptMeta[idx];
+            const metaId = metaItem?.identifier || message?.identifier || '';
+            const explicitName = (typeof message?.name === 'string' && message.name.trim())
+                ? cut(message.name, 80)
+                : (metaItem?.name || identifierName[metaId] || '');
+            const displayName = explicitName
+                ? (explicitName + ' [' + (roleName[role] || role) + ']')
+                : ((roleName[role] || role) + ' #' + roles[role]);
+
+            const wiSubs = matchWorldInfoSubSections(text, activatedWI);
+            if (wiSubs.length > 0) {
+                wiSubs.forEach(s => matchedWIContent.add(s));
+            }
+            const subSections = wiSubs.length > 0
+                ? wiSubs
+                : (parsed.parts.length > 1 ? parsed.parts : []);
+
             sections.push({
-                id: 'msg-' + sections.length, name, role, content: text,
-                subSections: parsed.parts.length > 1 ? parsed.parts : [],
-                listMode: false
+                id: 'msg-' + sections.length,
+                name: displayName,
+                role,
+                content: text,
+                subSections,
+                listMode: false,
+            });
+        });
+
+        if (activatedWI.length > 0) {
+            const allWiSubs = activatedWI.map(entry => {
+                const keys = Array.isArray(entry.key) ? entry.key.filter(Boolean).join(', ') : '';
+                const label = String(entry.comment || keys || ('UID ' + (entry.uid ?? '?'))).trim();
+                const book = entry.world ? ('[' + entry.world + '] ') : '';
+                const mode = entry.constant ? 'Hằng số' : ('Từ khóa: ' + (keys || '—'));
+                const body = limitText(String(entry.content || '').trim(), 20000);
+                return book + label + ' (' + mode + ')\n' + body;
+            });
+            sections.unshift({
+                id: 'world-info-activated',
+                name: 'Sổ tay Thế giới đã kích hoạt (World Info)',
+                role: 'world_info',
+                content: allWiSubs.join('\n\n'),
+                subSections: allWiSubs,
+                listMode: false,
             });
         }
-        if (Array.isArray(detail.stop) && detail.stop.length) {
-            const parts = detail.stop.slice(0,100).map(item => cut(item,500));
+
+        const paramLines = [];
+        if (detail.source) paramLines.push('Nhà cung cấp: ' + detail.source);
+        if (detail.model) paramLines.push('Mô hình: ' + detail.model);
+        if (detail.temperature != null) paramLines.push('Temperature: ' + detail.temperature);
+        if (detail.max_tokens != null) paramLines.push('Max Tokens: ' + detail.max_tokens);
+        if (detail.top_p != null) paramLines.push('Top P: ' + detail.top_p);
+        if (paramLines.length > 0) {
             sections.push({
-                id:'stop', name:'Chuỗi dừng', role:'parameter',
-                content:parts.join('\n'), subSections:parts, listMode:true
+                id: 'params',
+                name: 'Tham số sinh văn bản',
+                role: 'parameter',
+                content: paramLines.join('\n'),
+                subSections: paramLines,
+                listMode: true,
+            });
+        }
+
+        if (Array.isArray(detail.stop) && detail.stop.length) {
+            const parts = detail.stop.slice(0, 100).map(item => cut(item, 500));
+            sections.push({
+                id: 'stop',
+                name: 'Stop Strings (Chuỗi dừng)',
+                role: 'parameter',
+                content: parts.join('\n'),
+                subSections: parts,
+                listMode: true,
             });
         }
         return sections;
@@ -266,28 +446,46 @@
         let turn = state.turns.find(entry => entry.id === detail.id);
         if (kind === 'request') {
             if (turn) return;
+            const wiSnapshot = state.pendingWorldInfo.slice();
+            state.pendingWorldInfo = [];
+            const metaSnapshot = state.pendingPromptMeta;
+            state.pendingPromptMeta = null;
             turn = {
-                id: detail.id, sequence: ++state.counter,
-                timestamp: Date.now(), status: 'Đang gửi',
-                model: cut(detail.model, 80), source: cut(detail.source, 70),
-                sections: normalizeRequest(detail), raw: '', stream: !!detail.stream,
-                truncatedRaw: false, http: null
+                id: detail.id,
+                sequence: ++state.counter,
+                timestamp: Date.now(),
+                status: 'Đang gửi',
+                model: cut(detail.model, 80),
+                source: cut(detail.source, 70),
+                sections: normalizeRequest({
+                    ...detail,
+                    worldInfo: detail.worldInfo || wiSnapshot,
+                    promptMeta: detail.promptMeta || metaSnapshot,
+                }),
+                raw: '',
+                stream: !!detail.stream,
+                truncatedRaw: false,
+                http: null,
+                durationMs: null,
             };
             state.turns.unshift(turn);
             state.turns.length = Math.min(state.turns.length, MAX_TURNS);
-            if (root?.open && state.tab !== 'console') renderCurrent();
+            if (root?.open && (state.openGroups.prompts || state.openGroups.raw)) scheduleRender();
             return;
         }
         if (!turn) return;
         if (kind === 'chunk' || kind === 'response' || kind === 'failure') {
             if (detail.status) turn.http = Number(detail.status);
+            if (detail.durationMs != null) turn.durationMs = Number(detail.durationMs);
             if (detail.raw != null && turn.raw.length < MAX_RAW) {
                 const fragment = String(detail.raw);
                 const space = MAX_RAW - turn.raw.length;
                 const fragmentText = fragment.slice(0, space);
                 turn.raw += (turn.raw ? '\n' : '') + fragmentText;
                 if (fragment.length > space) turn.truncatedRaw = true;
-            } else if (detail.raw != null) turn.truncatedRaw = true;
+            } else if (detail.raw != null) {
+                turn.truncatedRaw = true;
+            }
             if (kind === 'response') turn.status = 'Hoàn tất';
             if (kind === 'failure') {
                 turn.status = 'Lỗi';
@@ -298,33 +496,310 @@
         if (kind === 'complete') {
             turn.status = 'Hoàn tất';
             if (detail.status) turn.http = Number(detail.status);
+            if (detail.durationMs != null) turn.durationMs = Number(detail.durationMs);
         }
         updateRawNode(turn);
-        if (root?.open && state.tab === 'raw' && kind !== 'chunk') scheduleRender();
+        if (root?.open && state.openGroups.raw && kind !== 'chunk') scheduleRender();
     }
 
-    // The final native fetch boundary invokes this after all ST settings hooks.
     window.__stDebugCapture = capture;
     window.__stDebugPanelState = state;
+
+    function redactHeaders(headersInput) {
+        const out = {};
+        if (!headersInput) return out;
+        const add = (k, v) => {
+            const key = String(k || '');
+            const lower = key.toLowerCase();
+            if (/(authorization|cookie|csrf|api[-_]?key|token|secret|password)/i.test(lower)) {
+                out[key] = '[ĐÃ ẨN]';
+            } else {
+                out[key] = safeLog(String(v ?? ''));
+            }
+        };
+        if (headersInput instanceof Headers) {
+            headersInput.forEach((v, k) => add(k, v));
+        } else if (Array.isArray(headersInput)) {
+            headersInput.forEach(([k, v]) => add(k, v));
+        } else if (typeof headersInput === 'object') {
+            Object.entries(headersInput).forEach(([k, v]) => add(k, v));
+        }
+        return out;
+    }
+
+    function redactBodyForCurl(rawBody) {
+        if (rawBody == null) return null;
+        if (typeof rawBody !== 'string') return '[Dữ liệu nhị phân / FormData]';
+        try {
+            const parsed = JSON.parse(rawBody);
+            const clean = obj => {
+                if (Array.isArray(obj)) return obj.map(clean);
+                if (!obj || typeof obj !== 'object') return obj;
+                const copy = {};
+                for (const [k, v] of Object.entries(obj)) {
+                    if (/(api[_-]?key|secret|password|token|authorization)/i.test(k)) {
+                        copy[k] = '[ĐÃ ẨN]';
+                    } else {
+                        copy[k] = clean(v);
+                    }
+                }
+                return copy;
+            };
+            return JSON.stringify(clean(parsed), null, 2);
+        } catch (_) {
+            return safeLog(rawBody);
+        }
+    }
+
+    function buildCurlCommand(entry) {
+        let cmd = `curl -X ${entry.method || 'POST'} "${entry.url || ''}" \\\n`;
+        const headers = entry.headers || {};
+        for (const [k, v] of Object.entries(headers)) {
+            cmd += `  -H "${k}: ${v}" \\\n`;
+        }
+        if (entry.body) {
+            const escaped = String(entry.body).replace(/'/g, "'\\''");
+            cmd += `  -d '${escaped}'`;
+        } else {
+            cmd = cmd.replace(/ \\\n$/, '');
+        }
+        return cmd;
+    }
+
+    function recordNetworkEntry(entry) {
+        state.networkLogs.unshift(entry);
+        state.networkLogs.length = Math.min(state.networkLogs.length, MAX_NETWORK);
+        if (root?.open && state.openGroups.network) scheduleRender();
+    }
+
+    function isGenerationUrl(urlStr) {
+        return /\/api\/backends\/(chat-completions|text-completions)\/generate|\/api\/(openai|anthropic|google|openrouter|kobold|novelai)\/generate|\/api\/generate/i.test(urlStr);
+    }
+
+    function installFetchInterceptor() {
+        if (window.__stDebugFetchHooked || typeof window.fetch !== 'function') return;
+        window.__stDebugFetchHooked = true;
+        const originalFetch = window.fetch.bind(window);
+
+        window.fetch = async function (input, init) {
+            const urlStr = typeof input === 'string'
+                ? input
+                : (input && typeof input.url === 'string' ? input.url : String(input || ''));
+            const method = String(init?.method || (input && input.method) || 'GET').toUpperCase();
+            const isGen = isGenerationUrl(urlStr);
+            const isApi = urlStr.includes('/api/');
+            const startedAt = Date.now();
+            const reqId = 'req-' + startedAt + '-' + Math.random().toString(36).slice(2, 7);
+
+            let bodyText = null;
+            let parsedJson = null;
+            if (isGen || isApi) {
+                const rawBody = init?.body;
+                if (typeof rawBody === 'string') {
+                    bodyText = rawBody;
+                    try { parsedJson = JSON.parse(rawBody); } catch (_) {}
+                }
+            }
+
+            let netEntry = null;
+            if (isGen) {
+                const source = parsedJson?.chat_completion_source || parsedJson?.api || 'api';
+                const model = parsedJson?.model || parsedJson?.model_name || '';
+                capture('request', {
+                    id: reqId,
+                    source,
+                    model,
+                    stream: Boolean(parsedJson?.stream),
+                    messages: Array.isArray(parsedJson?.messages) ? parsedJson.messages : [],
+                    prompt: typeof parsedJson?.prompt === 'string' ? parsedJson.prompt : '',
+                    stop: Array.isArray(parsedJson?.stop) ? parsedJson.stop : [],
+                    temperature: parsedJson?.temperature,
+                    max_tokens: parsedJson?.max_tokens,
+                    top_p: parsedJson?.top_p,
+                });
+                netEntry = {
+                    id: reqId,
+                    timestamp: startedAt,
+                    source: cut(source, 30),
+                    method,
+                    url: new URL(urlStr, location.href).href,
+                    headers: redactHeaders(init?.headers),
+                    body: limitText(redactBodyForCurl(bodyText) || '', 120000),
+                    status: null,
+                    durationMs: null,
+                };
+                recordNetworkEntry(netEntry);
+            }
+
+            try {
+                const response = await originalFetch(input, init);
+                const durationMs = Date.now() - startedAt;
+
+                if (netEntry) {
+                    netEntry.status = response.status;
+                    netEntry.durationMs = durationMs;
+                    if (root?.open && state.openGroups.network) scheduleRender();
+                } else if (isApi && response.status >= 400) {
+                    recordNetworkEntry({
+                        id: reqId,
+                        timestamp: startedAt,
+                        source: 'api',
+                        method,
+                        url: new URL(urlStr, location.href).href,
+                        headers: redactHeaders(init?.headers),
+                        body: limitText(redactBodyForCurl(bodyText) || '', 40000),
+                        status: response.status,
+                        durationMs,
+                    });
+                }
+
+                if (isApi && response.status >= 400) {
+                    try {
+                        const errClone = response.clone();
+                        const errText = await errClone.text();
+                        log(
+                            'error',
+                            'api',
+                            `${method} ${simplifySource(urlStr)} thất bại (HTTP ${response.status}): ${cut(errText, 400)}`,
+                            simplifySource(urlStr),
+                            { url: urlStr, method, httpStatus: response.status }
+                        );
+                    } catch (_) {
+                        log('error', 'api', `${method} ${simplifySource(urlStr)} thất bại (HTTP ${response.status})`, simplifySource(urlStr), { url: urlStr, method, httpStatus: response.status });
+                    }
+                }
+
+                if (isGen) {
+                    try {
+                        const clone = response.clone();
+                        if (!response.ok) {
+                            clone.text().then(txt => {
+                                capture('failure', {
+                                    id: reqId,
+                                    status: response.status,
+                                    durationMs,
+                                    raw: txt,
+                                    message: `HTTP ${response.status}: ${cut(txt, 240)}`,
+                                });
+                            }).catch(() => {});
+                        } else if (clone.body && typeof clone.body.getReader === 'function') {
+                            const reader = clone.body.getReader();
+                            const decoder = new TextDecoder();
+                            (async () => {
+                                try {
+                                    while (true) {
+                                        const { done, value } = await reader.read();
+                                        if (done) break;
+                                        const chunk = decoder.decode(value, { stream: true });
+                                        if (chunk) {
+                                            capture('chunk', { id: reqId, status: response.status, raw: chunk });
+                                        }
+                                    }
+                                    capture('complete', { id: reqId, status: response.status, durationMs: Date.now() - startedAt });
+                                } catch (_) {
+                                    capture('complete', { id: reqId, status: response.status, durationMs: Date.now() - startedAt });
+                                }
+                            })();
+                        } else {
+                            clone.text().then(txt => {
+                                capture('response', { id: reqId, status: response.status, durationMs, raw: txt });
+                            }).catch(() => {});
+                        }
+                    } catch (_) {}
+                }
+
+                return response;
+            } catch (error) {
+                const durationMs = Date.now() - startedAt;
+                if (netEntry) {
+                    netEntry.status = 'ERR';
+                    netEntry.durationMs = durationMs;
+                    if (root?.open && state.openGroups.network) scheduleRender();
+                }
+                if (isGen) {
+                    capture('failure', {
+                        id: reqId,
+                        durationMs,
+                        message: error?.message || String(error || 'Lỗi mạng'),
+                    });
+                } else if (isApi) {
+                    log('error', 'api', `${method} ${simplifySource(urlStr)} lỗi kết nối: ${error?.message || error}`, simplifySource(urlStr), { url: urlStr, method });
+                }
+                throw error;
+            }
+        };
+    }
+
+    function attachSillyTavernHooks() {
+        getScriptModule().then(mod => {
+            const events = mod.eventSource;
+            const types = mod.event_types;
+            if (!events || !types) return;
+
+            if (types.WORLD_INFO_ACTIVATED) {
+                events.on(types.WORLD_INFO_ACTIVATED, entryList => {
+                    if (Array.isArray(entryList)) {
+                        state.pendingWorldInfo = entryList.slice(0, 120).map(e => ({
+                            uid: e?.uid,
+                            world: e?.world || '',
+                            comment: e?.comment || '',
+                            key: Array.isArray(e?.key) ? e.key : [],
+                            constant: Boolean(e?.constant),
+                            content: String(e?.content || ''),
+                        }));
+                        if (entryList.length > 0) {
+                            log('info', 'world_info', `Kích hoạt ${entryList.length} mục Sổ tay Thế giới.`);
+                        }
+                    }
+                });
+            }
+
+            if (types.CHAT_COMPLETION_PROMPT_READY) {
+                events.on(types.CHAT_COMPLETION_PROMPT_READY, eventData => {
+                    if (eventData && Array.isArray(eventData.chat)) {
+                        state.pendingPromptMeta = eventData.chat.map(item => ({
+                            identifier: item?.identifier || '',
+                            name: item?.name || '',
+                            role: item?.role || '',
+                        }));
+                    }
+                });
+            }
+
+            if (types.CHAT_CHANGED) {
+                events.on(types.CHAT_CHANGED, () => {
+                    if (root?.open && state.openGroups.summaries) scheduleRender();
+                });
+            }
+        }).catch(() => {});
+    }
 
     function formatAll(sections) {
         return sections.map(x => x.name + '\n' + x.content).join('\n\n');
     }
+
     function makeSection(section) {
         const block = node('section', undefined, 'st-db-section');
-        block.append(node('h4', section.name));
+        const header = node('div', undefined, 'st-db-section-header');
+        const title = node('h4', section.name);
+        if (section.subSections?.length) {
+            title.append(node('span', ' (' + section.subSections.length + ' mục)', 'st-db-badge'));
+        }
+        header.append(title);
         const copyItem = button('Sao chép', () => copy(section.content, 'Đã sao chép ' + section.name));
         copyItem.setAttribute('aria-label', 'Sao chép ' + section.name);
-        block.append(copyItem);
-        const list = node('div',undefined,'st-db-content');
+        header.append(copyItem);
+        block.append(header);
+
+        const list = node('div', undefined, 'st-db-content');
         if (section.subSections?.length) {
-            section.subSections.forEach((part,index) => {
-                const row = node('div',undefined,'st-db-part');
+            section.subSections.forEach((part, index) => {
+                const row = node('div', undefined, 'st-db-part');
                 row.tabIndex = 0;
                 row.append(node('span', '#' + (index + 1) + ' ', 'st-db-index'));
-                row.append(node('span',part));
-                row.addEventListener('keydown',event => {
-                    if (!['ArrowUp','ArrowDown'].includes(event.key)) return;
+                row.append(node('span', part));
+                row.addEventListener('keydown', event => {
+                    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
                     event.preventDefault();
                     const siblings = Array.from(list.querySelectorAll('.st-db-part'));
                     const next = siblings[index + (event.key === 'ArrowDown' ? 1 : -1)];
@@ -333,82 +808,91 @@
                 list.append(row);
             });
         } else {
-            const pre = node('pre',section.content || '(Nội dung trống)');
+            const pre = node('pre', section.content || '(Nội dung trống)');
             pre.tabIndex = 0;
             list.append(pre);
         }
         block.append(list);
         return block;
     }
+
     function lengthButton(turn) {
-        const number = turn.sections.reduce((sum,x)=>sum + (x.content?.length || 0),0);
-        const btn = button('Đếm độ dài',event => {
+        const number = turn.sections.reduce((sum, x) => sum + (x.content?.length || 0), 0);
+        const btn = button('Đếm độ dài', event => {
             event.preventDefault();
             event.stopPropagation();
             const detailsShown = btn.dataset.shown === '1';
             btn.dataset.shown = detailsShown ? '0' : '1';
-            btn.textContent = detailsShown ? 'Đếm độ dài' :
-                number.toLocaleString('vi-VN') + ' ký tự | ~' +
-                Math.ceil(number / 3.5).toLocaleString('vi-VN') + ' token';
-        },'st-db-count');
+            btn.textContent = detailsShown
+                ? 'Đếm độ dài'
+                : number.toLocaleString('vi-VN') + ' ký tự | ~' + Math.ceil(number / 3.5).toLocaleString('vi-VN') + ' token';
+        }, 'st-db-count');
         btn.title = 'Ước lượng token từ số ký tự';
         return btn;
     }
+
     function turnSummary(turn, showCount) {
-        const left = node('span',undefined,'st-db-turn-title');
+        const left = node('span', undefined, 'st-db-turn-title');
         left.append(node('strong', 'Lượt #' + turn.sequence));
-        left.append(node('time',stamp(turn.timestamp)));
-        const right = node('span',undefined,'st-db-turn-stats');
+        left.append(node('time', stamp(turn.timestamp)));
+        if (turn.model) left.append(node('span', turn.model, 'st-db-model-tag'));
+        const right = node('span', undefined, 'st-db-turn-stats');
         if (showCount) {
             right.append(lengthButton(turn));
             right.append(node('span', String(turn.sections.length) + ' mục'));
         } else {
-            right.append(node('span',turn.status,'st-db-turn-status'));
+            const statusText = turn.status + (turn.http ? ' · HTTP ' + turn.http : '') + (turn.durationMs ? ' · ' + turn.durationMs + 'ms' : '');
+            right.append(node('span', statusText, 'st-db-turn-status'));
         }
-        return [left,right];
+        return [left, right];
     }
+
     function turnCard(turn, isRaw, expanded) {
-        const item = node('details',undefined,'st-db-turn');
+        const item = node('details', undefined, 'st-db-turn');
         item.dataset.turnId = turn.id;
         item.open = expanded;
         const summary = node('summary');
-        for (const piece of turnSummary(turn,!isRaw)) summary.append(piece);
+        for (const piece of turnSummary(turn, !isRaw)) summary.append(piece);
         item.append(summary);
-        const body = node('div',undefined,'st-db-turn-body');
+        const body = node('div', undefined, 'st-db-turn-body');
         if (isRaw) {
-            const toolbar = node('div',undefined,'st-db-tools');
-            toolbar.append(button('Sao chép',()=>copy(turn.raw,'Đã sao chép phản hồi thô')));
+            const toolbar = node('div', undefined, 'st-db-tools');
+            toolbar.append(button('Sao chép', () => copy(turn.raw, 'Đã sao chép phản hồi thô')));
             body.append(toolbar);
-            const pre = node('pre',turn.raw || '(Chưa có phản hồi)');
+            const pre = node('pre', turn.raw || '(Chưa có phản hồi)');
             pre.className = 'st-db-raw';
             pre.dataset.rawId = turn.id;
             pre.tabIndex = 0;
             body.append(pre);
-            if (turn.truncatedRaw) body.append(node('p','Phản hồi được giới hạn dung lượng trong bộ nhớ.'));
+            if (turn.truncatedRaw) body.append(node('p', 'Phản hồi được giới hạn dung lượng trong bộ nhớ.'));
         } else {
-            const toolbar = node('div',undefined,'st-db-tools');
-            toolbar.append(button('Sao chép tất cả',
-                ()=>copy(formatAll(turn.sections),'Đã sao chép tất cả lời nhắc')));
+            const toolbar = node('div', undefined, 'st-db-tools');
+            toolbar.append(button('Sao chép tất cả', () => copy(formatAll(turn.sections), 'Đã sao chép tất cả lời nhắc')));
             body.append(toolbar);
-            if (!turn.sections.length) body.append(node('p','Không có thông điệp để hiển thị.'));
+            if (!turn.sections.length) body.append(node('p', 'Không có thông điệp để hiển thị.'));
             for (const section of turn.sections) body.append(makeSection(section));
         }
         item.append(body);
         return item;
     }
+
     function updateRawNode(turn) {
-        if (!root?.open || state.tab !== 'raw') return;
+        if (!root?.open || !state.openGroups.raw) return;
         if (repaintTimer) return;
         repaintTimer = setTimeout(() => {
             repaintTimer = null;
-            if (!root?.open || state.tab !== 'raw') return;
-            for (const block of content.querySelectorAll('.st-db-turn[data-turn-id]')) {
+            if (!root?.open || !state.openGroups.raw) return;
+            const rawHost = document.getElementById('st-db-group-body-raw');
+            if (!rawHost) return;
+            for (const block of rawHost.querySelectorAll('.st-db-turn[data-turn-id]')) {
                 const current = state.turns.find(x => x.id === block.dataset.turnId);
                 if (!current) continue;
                 const pre = block.querySelector('.st-db-raw');
                 if (pre) pre.textContent = current.raw || '(Chưa có phản hồi)';
                 const status = block.querySelector('.st-db-turn-status');
-                if (status) status.textContent = current.status;
+                if (status) {
+                    status.textContent = current.status + (current.http ? ' · HTTP ' + current.http : '') + (current.durationMs ? ' · ' + current.durationMs + 'ms' : '');
+                }
             }
         }, 180);
     }
@@ -417,224 +901,431 @@
         const kind = state.filter;
         if (kind === 'errors' && entry.level !== 'error') return false;
         if (kind === 'warn' && entry.level !== 'warn') return false;
-        if (kind === 'webview' && !['webview','javascript','console','promise','tài nguyên'].includes(entry.source)) return false;
+        if (kind === 'webview' && !['webview', 'javascript', 'console', 'promise', 'tài nguyên'].includes(entry.source)) return false;
         if (kind === 'node' && entry.source !== 'node') return false;
-        if (kind === 'api' && !['api','http'].includes(entry.source)) return false;
-        if (state.search && !(String(entry.message).toLowerCase().includes(state.search) ||
-            String(entry.source).toLowerCase().includes(state.search))) return false;
+        if (kind === 'api' && !['api', 'http', 'network'].includes(entry.source)) return false;
+        if (kind === 'world_info' && entry.source !== 'world_info') return false;
+        if (state.search && !(String(entry.message).toLowerCase().includes(state.search) || String(entry.source).toLowerCase().includes(state.search))) return false;
         return true;
     }
+
     function describeLog(e) {
-        const pairs=[
-            ['Lần đầu',e.firstTimestamp?stamp(e.firstTimestamp):''],
-            ['Lần gần nhất',e.lastTimestamp?stamp(e.lastTimestamp):''],
-            ['Số lần xảy ra',Number(e.repeatCount||1)>1?e.repeatCount:''],
-            ['Loại tài nguyên',e.resourceType],['Phần tử',e.element],
-            ['URL yêu cầu',e.url],
-            ['URL gốc',e.originalUrl===''?'(để trống)':e.originalUrl],
-            ['Phương thức',e.method],['HTTP',e.httpStatus],
-            ['Mã lỗi',e.errorCode],
-            ['Khung chính',e.mainFrame==null?'':(e.mainFrame?'Có':'Không')],
-            ['Vị trí',e.location],['Stack trace',e.stack]
+        const pairs = [
+            ['Lần đầu', e.firstTimestamp ? stamp(e.firstTimestamp) : ''],
+            ['Lần gần nhất', e.lastTimestamp ? stamp(e.lastTimestamp) : ''],
+            ['Số lần xảy ra', Number(e.repeatCount || 1) > 1 ? e.repeatCount : ''],
+            ['Loại tài nguyên', e.resourceType],
+            ['Phần tử', e.element],
+            ['URL yêu cầu', e.url],
+            ['URL gốc', e.originalUrl === '' ? '(để trống)' : e.originalUrl],
+            ['Phương thức', e.method],
+            ['HTTP', e.httpStatus],
+            ['Mã lỗi', e.errorCode],
+            ['Khung chính', e.mainFrame == null ? '' : (e.mainFrame ? 'Có' : 'Không')],
+            ['Vị trí', e.location],
+            ['Stack trace', e.stack],
         ];
-        return pairs.filter(([,v])=>v!==undefined&&v!==null&&v!=='')
-            .map(([k,v])=>k+': '+v).join('\n');
+        return pairs
+            .filter(([, v]) => v !== undefined && v !== null && v !== '')
+            .map(([k, v]) => k + ': ' + v)
+            .join('\n');
     }
+
     function formatLog(e) {
-        return '['+stamp(e.lastTimestamp||e.timestamp)+'] ['+e.source+'] ['+
-            e.level+'] '+safeLog(e.message)+(Number(e.repeatCount||1)>1?
-            ' (lặp '+e.repeatCount+' lần)':'')+
-            (describeLog(e)?'\n'+describeLog(e):'');
+        return '[' + stamp(e.lastTimestamp || e.timestamp) + '] [' + e.source + '] [' + e.level + '] ' +
+            safeLog(e.message) +
+            (Number(e.repeatCount || 1) > 1 ? ' (lặp ' + e.repeatCount + ' lần)' : '') +
+            (describeLog(e) ? '\n' + describeLog(e) : '');
     }
-    function renderConsole() {
-        const controls = node('div',undefined,'st-db-console-controls');
-        const filters = node('div',undefined,'st-db-filters');
-        filters.setAttribute('role','group');
-        filters.setAttribute('aria-label','Lọc nhật ký');
+
+    async function buildSystemStateSnapshot() {
+        const lines = [];
+        try {
+            const mod = await getScriptModule();
+            const chid = mod.this_chid;
+            const active = (chid != null && mod.characters) ? mod.characters[chid] : null;
+            lines.push('Nhân vật đang mở: ' + (active ? (active.name || active.avatar) : '(Chưa chọn)'));
+            lines.push('Tệp lịch sử chat: ' + (mod.getCurrentChatId?.() || active?.chat || '(Chưa có)'));
+            lines.push('Số tin nhắn trong phiên: ' + (Array.isArray(mod.chat) ? mod.chat.length : 0));
+            lines.push('Người dùng (Persona): ' + (mod.name1 || '(Mặc định)'));
+        } catch (_) {}
+        const providerEl = document.getElementById('chat_completion_source') || document.getElementById('main_api');
+        if (providerEl) {
+            const label = providerEl.options?.[providerEl.selectedIndex]?.textContent?.trim() || providerEl.value;
+            lines.push('Nhà cung cấp API: ' + label);
+        }
+        const presetEl = document.getElementById('settings_preset_openai');
+        if (presetEl) {
+            const label = presetEl.options?.[presetEl.selectedIndex]?.textContent?.trim() || presetEl.value;
+            lines.push('Preset hiện hành: ' + label);
+        }
+        lines.push('Số lượt AI đã ghi nhận: ' + state.turns.length);
+        lines.push('Số yêu cầu mạng đã ghi nhận: ' + state.networkLogs.length);
+        lines.push('Tổng số lỗi Console: ' + combinedLogs().filter(x => x.level === 'error').length);
+        return lines.join('\n');
+    }
+
+    function renderConsole(host) {
+        const controls = node('div', undefined, 'st-db-console-controls');
+        const filters = node('div', undefined, 'st-db-filters');
+        filters.setAttribute('role', 'group');
+        filters.setAttribute('aria-label', 'Lọc nhật ký');
         const choices = [
-            ['all','Tất cả'],['errors','Lỗi'],['warn','Cảnh báo'],
-            ['webview','WebView'],['node','Máy chủ'],['api','API']
+            ['all', 'Tất cả'],
+            ['errors', 'Lỗi'],
+            ['warn', 'Cảnh báo'],
+            ['webview', 'WebView'],
+            ['node', 'Máy chủ'],
+            ['api', 'API / Mạng'],
+            ['world_info', 'Sổ tay'],
         ];
-        for (const [key,label] of choices) {
-            const control = button(label,()=>{
-                state.filter=key;renderCurrent();
+        for (const [key, label] of choices) {
+            const control = button(label, () => {
+                state.filter = key;
+                state.logLimit = 15;
+                renderGroup('console');
             });
-            control.setAttribute('aria-pressed',String(state.filter===key));
+            control.setAttribute('aria-pressed', String(state.filter === key));
             filters.append(control);
         }
         controls.append(filters);
+
         const search = node('input');
-        search.type='search';
-        search.placeholder='Tìm kiếm nhật ký';
-        search.value=state.search;
-        search.addEventListener('input',()=>{
-            state.search=search.value.toLowerCase().trim();
+        search.type = 'search';
+        search.placeholder = 'Tìm kiếm nhật ký...';
+        search.setAttribute('aria-label', 'Tìm kiếm nhật ký');
+        search.value = state.search;
+        search.addEventListener('input', () => {
+            state.search = search.value.toLowerCase().trim();
             drawLogs();
         });
         controls.append(search);
-        const actions = node('div',undefined,'st-db-tools');
-        actions.append(button('Sao chép log',()=>{
-            // Copy the full retained console, regardless of search/filter/visible rows.
-            return copy(combinedLogs().map(formatLog).join('\n\n'),'Đã sao chép toàn bộ nhật ký');
+
+        const actions = node('div', undefined, 'st-db-tools');
+        actions.append(button(state.showStateBox ? 'Ẩn trạng thái' : 'Trạng thái (State)', () => {
+            state.showStateBox = !state.showStateBox;
+            renderGroup('console');
         }));
-        actions.append(button('Xuất báo cáo lỗi',()=>{
+        actions.append(button('Sao chép log', () => {
+            return copy(combinedLogs().map(formatLog).join('\n\n'), 'Đã sao chép toàn bộ nhật ký');
+        }));
+        actions.append(button('Xuất báo cáo lỗi', async () => {
+            const snap = await buildSystemStateSnapshot();
             const lines = [
                 'BÁO CÁO GỠ LỖI SILLYTAVERN',
-                'Phiên bản: ' + cut(window.STAndroidDiagnostics?.getVersion?.() || '1.19.0',80),
+                'Phiên bản: ' + cut(window.STAndroidDiagnostics?.getVersion?.() || '1.19.0', 80),
                 'Thời gian: ' + new Date().toLocaleString('vi-VN'),
-                'Số lượt gửi AI ghi nhận: ' + state.turns.length,
-                'Nội dung prompt và phản hồi AI không được tự động đưa vào báo cáo.',
                 '',
-                ...combinedLogs().map(formatLog)
+                '--- TRẠNG THÁI HỆ THỐNG ---',
+                snap,
+                '',
+                '--- NHẬT KÝ CONSOLE ---',
+                ...combinedLogs().map(formatLog),
             ];
-            return copy(lines.join('\n'),'Đã sao chép báo cáo lỗi');
+            return copy(lines.join('\n'), 'Đã sao chép báo cáo lỗi');
         }));
-        actions.append(button('Xóa log',()=>{
+        actions.append(button('Xóa log', () => {
             try { window.STAndroidDiagnostics?.clearLogs?.(); } catch (_) {}
-            state.logs = [];state.errors=0;drawLogs();updateStatus();
+            state.logs = [];
+            drawLogs();
+            updateStatus();
             notice('Đã xóa nhật ký.');
         }));
         controls.append(actions);
-        content.append(controls);
-        const logList = node('div',undefined,'st-db-log-list');
+        host.append(controls);
+
+        if (state.showStateBox) {
+            const stateBox = node('div', undefined, 'st-db-state-box');
+            const pre = node('pre', 'Đang đọc trạng thái hệ thống...');
+            pre.tabIndex = 0;
+            stateBox.append(pre);
+            buildSystemStateSnapshot().then(txt => {
+                pre.textContent = txt;
+                stateBox.append(button('Sao chép trạng thái', () => copy(txt, 'Đã sao chép trạng thái hệ thống')));
+            });
+            host.append(stateBox);
+        }
+
+        const logList = node('div', undefined, 'st-db-log-list');
         logList.id = 'st-db-log-list';
-        content.append(logList);
+        host.append(logList);
         drawLogs();
     }
+
     function drawLogs() {
         const target = document.getElementById('st-db-log-list');
-        if (!target || !root?.open || state.tab !== 'console') return;
+        if (!target || !root?.open || !state.openGroups.console) return;
         const filtered = combinedLogs().filter(logsMatch);
         target.replaceChildren();
         if (!filtered.length) {
-            target.append(node('p','Không có nhật ký phù hợp.'));
+            target.append(node('p', 'Không có nhật ký phù hợp.'));
             return;
         }
-        for(const entry of filtered.slice(0,state.logLimit)){
-            const row=node('div',undefined,'st-db-log-row st-db-'+cut(entry.level,10));
-            row.append(node('time',stamp(entry.lastTimestamp||entry.timestamp)));
-            row.append(node('strong',cut(entry.source,30)));
-            const count=Number(entry.repeatCount||1);
-            const shortMessage=cut(entry.message,220);
-            const msg=shortMessage+(entry.message.length>220?'…':'')+
-                (count>1?' (lặp '+count+' lần)':'');
-            const message=node('span',msg);
-            message.setAttribute('aria-label',entry.level+': '+msg);
+        for (const entry of filtered.slice(0, state.logLimit)) {
+            const row = node('div', undefined, 'st-db-log-row st-db-' + cut(entry.level, 10));
+            row.append(node('time', stamp(entry.lastTimestamp || entry.timestamp)));
+            row.append(node('strong', cut(entry.source, 30)));
+            const count = Number(entry.repeatCount || 1);
+            const shortMessage = cut(entry.message, 260);
+            const msg = shortMessage + (entry.message.length > 260 ? '…' : '') + (count > 1 ? ' (lặp ' + count + ' lần)' : '');
+            const message = node('span', msg);
+            message.setAttribute('aria-label', entry.level + ': ' + msg);
             row.append(message);
-            if(entry.location)row.append(node('small',entry.location));
-            const detailText=describeLog(entry);
-            if(detailText){
-                const disclosure=node('details',undefined,'st-db-log-details');
-                disclosure.append(node('summary','Chi tiết lỗi'));
-                const detail=node('pre',detailText);
-                detail.tabIndex=0;
-                disclosure.append(detail);row.append(disclosure);
+            if (entry.location) row.append(node('small', entry.location));
+            const detailText = describeLog(entry);
+            if (detailText) {
+                const disclosure = node('details', undefined, 'st-db-log-details');
+                disclosure.append(node('summary', 'Chi tiết lỗi'));
+                const detail = node('pre', detailText);
+                detail.tabIndex = 0;
+                disclosure.append(detail);
+                row.append(disclosure);
             }
             target.append(row);
         }
-        // Present only five rows. The full 200k-character ring remains
-        // available through Copy Log / Export Report, not as thousands of
-        // TalkBack focusable rows or extra "load more" buttons.
-    }
-    function renderTurns(isRaw) {
-        const items = state.turns.slice(0,isRaw?state.rawLimit:state.turnLimit);
-        const opened = new Set(
-            Array.from(content.querySelectorAll('.st-db-turn[open]')).map(x=>x.dataset.turnId)
-        );
-        if (!items.length) {
-            content.append(node('p',isRaw ? 'Chưa có dữ liệu phản hồi.' : 'Chưa có dữ liệu lời nhắc.'));
-            return;
-        }
-        items.forEach((turn,index)=>content.append(turnCard(turn,isRaw,opened.has(turn.id) || index===0)));
-        if (items.length < state.turns.length) {
-            content.append(button('Xem thêm lượt',()=>{
-                if (isRaw) state.rawLimit+=3; else state.turnLimit+=3;
-                renderCurrent();
+        if (filtered.length > state.logLimit) {
+            target.append(button('Xem thêm (' + (filtered.length - state.logLimit) + ' dòng)', () => {
+                state.logLimit += 15;
+                drawLogs();
             }));
         }
     }
-    function renderCurrent() {
-        if (!root?.open || !content) return;
-        content.replaceChildren();
-        if (state.tab === 'console') renderConsole();
-        else renderTurns(state.tab === 'raw');
+
+    function renderTurns(host, isRaw) {
+        const limit = isRaw ? state.rawLimit : state.turnLimit;
+        const items = state.turns.slice(0, limit);
+        const opened = new Set(Array.from(host.querySelectorAll('.st-db-turn[open]')).map(x => x.dataset.turnId));
+        if (!items.length) {
+            host.append(node('p', isRaw ? 'Chưa có dữ liệu phản hồi AI.' : 'Chưa có dữ liệu lời nhắc gửi đi.'));
+            return;
+        }
+        items.forEach((turn, index) => host.append(turnCard(turn, isRaw, opened.has(turn.id) || index === 0)));
+        if (items.length < state.turns.length) {
+            host.append(button('Xem thêm lượt', () => {
+                if (isRaw) state.rawLimit += 3;
+                else state.turnLimit += 3;
+                renderGroup(isRaw ? 'raw' : 'prompts');
+            }));
+        }
+    }
+
+    function renderSummaries(host) {
+        const loading = node('p', 'Đang đọc dữ liệu tóm tắt từ SillyTavern...');
+        host.append(loading);
+        getScriptModule().then(mod => {
+            host.replaceChildren();
+            const meta = mod.chat_metadata || {};
+            const extPrompts = mod.extension_prompts || {};
+            const memoryText = String(meta.memory || meta.summary || extPrompts['1_memory']?.value || '').trim();
+            const messageSummaries = [];
+            if (Array.isArray(mod.chat)) {
+                mod.chat.forEach((m, idx) => {
+                    const extraMem = m?.extra?.memory || m?.extra?.summary;
+                    if (typeof extraMem === 'string' && extraMem.trim()) {
+                        messageSummaries.push({ index: idx + 1, text: extraMem.trim() });
+                    }
+                });
+            }
+
+            if (!memoryText && messageSummaries.length === 0) {
+                host.append(node('p', 'Chưa có dữ liệu tóm tắt (Summarize / Memory) cho cuộc trò chuyện hiện tại.'));
+                return;
+            }
+
+            if (memoryText) {
+                const block = node('section', undefined, 'st-db-section');
+                const header = node('div', undefined, 'st-db-section-header');
+                const estTokens = Math.ceil(memoryText.length / 3.5);
+                header.append(node('h4', `Tóm tắt hiện tại (~${estTokens.toLocaleString('vi-VN')} token)`));
+                header.append(button('Sao chép', () => copy(memoryText, 'Đã sao chép tóm tắt')));
+                block.append(header);
+                const pre = node('pre', memoryText);
+                pre.tabIndex = 0;
+                block.append(pre);
+                host.append(block);
+            }
+
+            if (messageSummaries.length > 0) {
+                const block = node('section', undefined, 'st-db-section');
+                const header = node('div', undefined, 'st-db-section-header');
+                header.append(node('h4', `Tóm tắt theo lượt (${messageSummaries.length} mục)`));
+                header.append(button('Sao chép tất cả', () => copy(messageSummaries.map(x => `[Tin #${x.index}]\n${x.text}`).join('\n\n'), 'Đã sao chép toàn bộ tóm tắt')));
+                block.append(header);
+                const list = node('div', undefined, 'st-db-content');
+                messageSummaries.forEach(item => {
+                    const row = node('div', undefined, 'st-db-part');
+                    row.tabIndex = 0;
+                    row.append(node('span', `[Tin #${item.index}] `, 'st-db-index'));
+                    row.append(node('span', item.text));
+                    list.append(row);
+                });
+                block.append(list);
+                host.append(block);
+            }
+        }).catch(() => {
+            host.replaceChildren();
+            host.append(node('p', 'Không thể đọc dữ liệu tóm tắt từ phiên SillyTavern.'));
+        });
+    }
+
+    function renderNetwork(host) {
+        if (!state.networkLogs.length) {
+            host.append(node('p', 'Chưa có nhật ký mạng nào.'));
+            return;
+        }
+        const visible = state.networkLogs.slice(0, state.netLimit);
+        visible.forEach(entry => {
+            const card = node('details', undefined, 'st-db-turn');
+            const summary = node('summary');
+            const left = node('span', undefined, 'st-db-turn-title');
+            left.append(node('strong', `[${entry.source || 'API'}] ${entry.method}`));
+            const shortUrl = entry.url.length > 48 ? '...' + entry.url.slice(-48) : entry.url;
+            left.append(node('span', shortUrl, 'st-db-url'));
+            const right = node('span', undefined, 'st-db-turn-stats');
+            const statusStr = entry.status != null ? String(entry.status) : '...';
+            right.append(node('span', statusStr + (entry.durationMs != null ? ' · ' + entry.durationMs + 'ms' : ''), 'st-db-turn-status'));
+            right.append(node('time', stamp(entry.timestamp)));
+            summary.append(left);
+            summary.append(right);
+            card.append(summary);
+
+            const body = node('div', undefined, 'st-db-turn-body');
+            card.addEventListener('toggle', () => {
+                if (!card.open) {
+                    body.replaceChildren();
+                    return;
+                }
+                body.replaceChildren();
+                const curlCmd = buildCurlCommand(entry);
+                const toolbar = node('div', undefined, 'st-db-tools');
+                toolbar.append(button('Copy CURL', () => copy(curlCmd, 'Đã sao chép lệnh CURL')));
+                body.append(toolbar);
+                const pre = node('pre', curlCmd);
+                pre.className = 'st-db-raw';
+                pre.tabIndex = 0;
+                body.append(pre);
+            });
+            card.append(body);
+            host.append(card);
+        });
+
+        if (state.networkLogs.length > state.netLimit) {
+            host.append(button('Xem thêm yêu cầu mạng', () => {
+                state.netLimit += 5;
+                renderGroup('network');
+            }));
+        }
+    }
+
+    function renderGroup(key) {
+        if (!root?.open || !state.openGroups[key]) return;
+        const host = document.getElementById('st-db-group-body-' + key);
+        if (!host) return;
+        host.replaceChildren();
+        if (key === 'console') renderConsole(host);
+        else if (key === 'prompts') renderTurns(host, false);
+        else if (key === 'raw') renderTurns(host, true);
+        else if (key === 'summaries') renderSummaries(host);
+        else if (key === 'network') renderNetwork(host);
+    }
+
+    function renderAllOpenGroups() {
+        if (!root?.open) return;
+        for (const key of Object.keys(state.openGroups)) {
+            if (state.openGroups[key]) renderGroup(key);
+        }
         updateStatus();
     }
+
     function scheduleRender() {
         if (repaintTimer) return;
-        repaintTimer=setTimeout(()=>{
-            repaintTimer=null;
-            renderCurrent();
-        },220);
+        repaintTimer = setTimeout(() => {
+            repaintTimer = null;
+            renderAllOpenGroups();
+        }, 220);
     }
 
     function installUI() {
         if (root) return true;
-        const sheld=document.getElementById('sheld');
-        const form=document.getElementById('form_sheld');
+        const sheld = document.getElementById('sheld');
+        const form = document.getElementById('form_sheld');
         if (!sheld || !form) return false;
 
-        root=node('details',undefined,'st-db-panel');
-        root.id='st-debug-panel';
-        const summary=node('summary',undefined,'st-db-heading');
-        summary.append(node('strong','Bảng gỡ lỗi'));
-        statusEl=node('span','', 'st-db-error-count');
-        statusEl.hidden=true;
+        root = node('details', undefined, 'st-db-panel');
+        root.id = 'st-debug-panel';
+        const summary = node('summary', undefined, 'st-db-heading');
+        summary.append(node('strong', 'Bảng Gỡ Lỗi & Dữ Liệu Hệ Thống'));
+        statusEl = node('span', '', 'st-db-error-count');
+        statusEl.hidden = true;
         summary.append(statusEl);
         root.append(summary);
 
-        const body=node('div',undefined,'st-db-body');
-        const tabs=node('div',undefined,'st-db-tabs');
-        tabs.setAttribute('role','tablist');
-        tabs.setAttribute('aria-label','Các mục gỡ lỗi');
-        const names=[['console','Console'],['prompts','Lời nhắc gửi đi'],['raw','Phản hồi AI']];
-        for(const [name,label] of names){
-            const control=button(label,()=>{
-                state.tab=name;
-                for(const item of tabs.children) {
-                    item.setAttribute('aria-selected',String(item.dataset.tab===name));
-                }
-                content.setAttribute('aria-labelledby','st-db-tab-'+name);
-                renderCurrent();
+        const body = node('div', undefined, 'st-db-body');
+        bodyContainer = node('div', undefined, 'st-db-view');
+        bodyContainer.id = 'st-db-view';
+
+        const groups = [
+            ['console', '1. BẢNG ĐIỀU KHIỂN HỆ THỐNG (CONSOLE)'],
+            ['prompts', '4. LỜI NHẮC GỬI ĐI (PROMPTS)'],
+            ['raw', '5. PHẢN HỒI AI (RAW RESPONSE)'],
+            ['summaries', '6. TÓM TẮT (SUMMARIES)'],
+            ['network', '8. NETWORK INSPECTOR (CURL)'],
+        ];
+
+        for (const [key, titleText] of groups) {
+            const groupEl = node('details', undefined, 'st-db-group');
+            groupEl.dataset.group = key;
+            groupEl.open = Boolean(state.openGroups[key]);
+            const groupSummary = node('summary', undefined, 'st-db-group-summary');
+            const heading = node('h3', titleText, 'st-db-group-title');
+            groupSummary.append(heading);
+            groupEl.append(groupSummary);
+            const groupBody = node('div', undefined, 'st-db-group-body');
+            groupBody.id = 'st-db-group-body-' + key;
+            groupEl.append(groupBody);
+            groupEl.addEventListener('toggle', () => {
+                state.openGroups[key] = groupEl.open;
+                if (groupEl.open) renderGroup(key);
+                else groupBody.replaceChildren();
             });
-            control.id='st-db-tab-'+name;
-            control.dataset.tab=name;
-            control.setAttribute('role','tab');
-            control.setAttribute('aria-selected',String(name===state.tab));
-            control.setAttribute('aria-controls','st-db-view');
-            tabs.append(control);
+            bodyContainer.append(groupEl);
         }
-        body.append(tabs);
-        content=node('div',undefined,'st-db-view');
-        content.id='st-db-view';
-        content.setAttribute('role','tabpanel');
-        content.setAttribute('aria-labelledby','st-db-tab-console');
-        body.append(content);
-        liveNotice=node('div','', 'st-db-live');
-        liveNotice.setAttribute('aria-live','polite');
+
+        body.append(bodyContainer);
+        liveNotice = node('div', '', 'st-db-live');
+        liveNotice.setAttribute('aria-live', 'polite');
         body.append(liveNotice);
         root.append(body);
-        // Last item of the main chat shell, after the existing composer.
-        // No existing SillyTavern or extension DOM node is removed or cloned.
+
         sheld.append(root);
-        root.addEventListener('toggle',()=>{
-            if (root.open) renderCurrent();
-            else if(content) content.replaceChildren();
+        root.addEventListener('toggle', () => {
+            if (root.open) {
+                renderAllOpenGroups();
+            } else {
+                for (const key of Object.keys(state.openGroups)) {
+                    const host = document.getElementById('st-db-group-body-' + key);
+                    if (host) host.replaceChildren();
+                }
+            }
         });
         updateStatus();
         return true;
     }
 
+    installFetchInterceptor();
+    attachSillyTavernHooks();
+
     if (!installUI()) {
-        let tries=0;
-        const interval=setInterval(()=>{
-            if (installUI() || ++tries>=40) clearInterval(interval);
-        },500);
+        let tries = 0;
+        const interval = setInterval(() => {
+            if (installUI() || ++tries >= 40) clearInterval(interval);
+        }, 500);
     }
-    // Refresh native logs when the panel is actually in use.
-    setInterval(()=>{
-        if (root?.open && state.tab==='console') {
-            drawLogs();updateStatus();
+
+    setInterval(() => {
+        if (root?.open && state.openGroups.console) {
+            drawLogs();
+            updateStatus();
         }
-    },2500);
+    }, 2500);
 })();

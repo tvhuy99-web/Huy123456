@@ -17,6 +17,7 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.*
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -48,8 +49,16 @@ class MainActivity : AppCompatActivity() {
 
     private enum class NativeImportTarget {
         CHARACTER,
-        LOREBOOK
+        LOREBOOK,
+        CHAT_HISTORY
     }
+
+    private data class PendingChatLaunch(
+        val avatar: String,
+        val chatFileName: String? = null,
+        val startNew: Boolean = false,
+        val greetingIndex: Int = -1
+    )
 
     private lateinit var webView: WebView
     private var speechBridge: AndroidSpeechBridge? = null
@@ -63,23 +72,29 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnExitRawMode: Button
     private lateinit var webViewHost: LinearLayout
     private lateinit var chatToolbar: LinearLayout
+    private lateinit var btnChatBackLobby: Button
     private lateinit var chatActiveCharacter: TextView
     private lateinit var btnChatNew: Button
     private lateinit var btnChatHistory: Button
+    private lateinit var btnChatQuickSwitch: Button
     private lateinit var panelCharacters: View
     private lateinit var panelLorebooks: View
+    private lateinit var panelChatLobby: View
     private lateinit var panelSettings: View
 
     private val mainScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private lateinit var apiClient: CardStudioApiClient
     private lateinit var characterController: CharacterTabController
     private lateinit var lorebookController: LorebookTabController
+    private lateinit var chatLobbyController: ChatLobbyController
 
     private var currentTab: MainTab = MainTab.CHARACTERS
     private var activeWebViewMode: String = "chat"
+    private var chatLobbyActive: Boolean = true
     private var inSettingsWebOverlay: Boolean = false
     private var webBridgeReady: Boolean = false
-    private var pendingChatAvatar: String? = null
+    private var pendingChatLaunch: PendingChatLaunch? = null
+    private var waitingQuickSwitchDialog: Boolean = false
     private var pendingImportTarget: NativeImportTarget? = null
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
@@ -122,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         when (target) {
             NativeImportTarget.CHARACTER -> characterController.handleImportedFile(uri, fileName)
             NativeImportTarget.LOREBOOK -> lorebookController.handleImportedFile(uri, fileName)
+            NativeImportTarget.CHAT_HISTORY -> chatLobbyController.handleImportedChatFile(uri, fileName)
             null -> {}
         }
     }
@@ -140,11 +156,14 @@ class MainActivity : AppCompatActivity() {
         btnExitRawMode = findViewById(R.id.btn_exit_raw_mode)
         webViewHost = findViewById(R.id.webview_host)
         chatToolbar = findViewById(R.id.chat_toolbar)
+        btnChatBackLobby = findViewById(R.id.btn_chat_back_lobby)
         chatActiveCharacter = findViewById(R.id.chat_active_character)
         btnChatNew = findViewById(R.id.btn_chat_new)
         btnChatHistory = findViewById(R.id.btn_chat_history)
+        btnChatQuickSwitch = findViewById(R.id.btn_chat_quick_switch)
         panelCharacters = findViewById(R.id.panel_characters)
         panelLorebooks = findViewById(R.id.panel_lorebooks)
+        panelChatLobby = findViewById(R.id.panel_chat_lobby)
         panelSettings = findViewById(R.id.panel_settings)
 
         val serverUrl = intent.getStringExtra("server_url") ?: "http://127.0.0.1:8001"
@@ -184,6 +203,21 @@ class MainActivity : AppCompatActivity() {
             onRequestImportFile = { launchNativeImport(NativeImportTarget.LOREBOOK) },
             onLorebooksMutated = { callBridge("window.__stCardStudioBridge?.syncLorebooks();") }
         )
+
+        chatLobbyController = ChatLobbyController(
+            context = this,
+            root = panelChatLobby,
+            api = apiClient,
+            scope = mainScope,
+            onRequestImportChat = { launchNativeImport(NativeImportTarget.CHAT_HISTORY) },
+            onOpenChat = { avatar, name, chatFileName, startNew, greetingIndex ->
+                openCharacterInChat(avatar, name, chatFileName, startNew, greetingIndex)
+            },
+            onEditCharacter = { avatar ->
+                selectMainTab(MainTab.CHARACTERS)
+                characterController.reloadCharacters(preferredAvatar = avatar)
+            }
+        )
     }
 
     private fun setupCardStudioNavigation() {
@@ -202,6 +236,8 @@ class MainActivity : AppCompatActivity() {
                 val target = MainTab.values().getOrNull(tab.position) ?: MainTab.CHARACTERS
                 if (target == MainTab.SETTINGS && inSettingsWebOverlay) {
                     applyMainTab(MainTab.SETTINGS)
+                } else if (target == MainTab.CHAT && !chatLobbyActive) {
+                    showChatLobby(refresh = true)
                 }
             }
         })
@@ -213,11 +249,22 @@ class MainActivity : AppCompatActivity() {
             selectMainTab(MainTab.SETTINGS)
         }
 
+        btnChatBackLobby.setOnClickListener {
+            showChatLobby(refresh = true)
+        }
         btnChatNew.setOnClickListener {
             callBridge("window.__stCardStudioBridge?.startNewChat();")
         }
         btnChatHistory.setOnClickListener {
             callBridge("window.__stCardStudioBridge?.openChatHistory();")
+        }
+        btnChatQuickSwitch.setOnClickListener {
+            if (!webBridgeReady) {
+                Toast.makeText(this, "Đang tải cấu hình từ SillyTavern...", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            waitingQuickSwitchDialog = true
+            callBridge("window.__stCardStudioBridge?.requestQuickSwitchState();")
         }
     }
 
@@ -264,16 +311,39 @@ class MainActivity : AppCompatActivity() {
         panelLorebooks.visibility = if (tab == MainTab.LOREBOOKS) View.VISIBLE else View.GONE
         panelSettings.visibility = if (tab == MainTab.SETTINGS) View.VISIBLE else View.GONE
 
-        val showWeb = tab == MainTab.PRESET || tab == MainTab.CHAT
+        val showLobby = tab == MainTab.CHAT && chatLobbyActive
+        panelChatLobby.visibility = if (showLobby) View.VISIBLE else View.GONE
+
+        val showWeb = tab == MainTab.PRESET || (tab == MainTab.CHAT && !chatLobbyActive)
         webViewHost.visibility = if (showWeb) View.VISIBLE else View.GONE
-        chatToolbar.visibility = if (tab == MainTab.CHAT) View.VISIBLE else View.GONE
+        chatToolbar.visibility = if (tab == MainTab.CHAT && !chatLobbyActive) View.VISIBLE else View.GONE
 
         when (tab) {
             MainTab.CHARACTERS -> characterController.ensureLoaded()
             MainTab.LOREBOOKS -> lorebookController.ensureLoaded()
             MainTab.PRESET -> setWebViewMode("preset")
-            MainTab.CHAT -> setWebViewMode("chat")
+            MainTab.CHAT -> {
+                if (chatLobbyActive) {
+                    chatLobbyController.reloadLobby()
+                } else {
+                    setWebViewMode("chat")
+                }
+            }
             MainTab.SETTINGS -> {}
+        }
+    }
+
+    private fun showChatLobby(refresh: Boolean = true) {
+        chatLobbyActive = true
+        if (currentTab != MainTab.CHAT) {
+            selectMainTab(MainTab.CHAT)
+            return
+        }
+        panelChatLobby.visibility = View.VISIBLE
+        webViewHost.visibility = View.GONE
+        chatToolbar.visibility = View.GONE
+        if (refresh) {
+            chatLobbyController.reloadLobby()
         }
     }
 
@@ -281,6 +351,7 @@ class MainActivity : AppCompatActivity() {
         inSettingsWebOverlay = true
         panelCharacters.visibility = View.GONE
         panelLorebooks.visibility = View.GONE
+        panelChatLobby.visibility = View.GONE
         panelSettings.visibility = View.GONE
         webViewHost.visibility = View.VISIBLE
         chatToolbar.visibility = View.GONE
@@ -296,14 +367,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openCharacterInChat(avatar: String, name: String) {
+    private fun dispatchChatLaunchToBridge(launch: PendingChatLaunch) {
+        val opts = JSONObject()
+        if (!launch.chatFileName.isNullOrBlank()) {
+            opts.put("chatFileName", launch.chatFileName)
+        }
+        if (launch.startNew) {
+            opts.put("startNew", true)
+        }
+        if (launch.greetingIndex >= 0) {
+            opts.put("greetingIndex", launch.greetingIndex)
+        }
+        callBridge(
+            "window.__stCardStudioBridge?.openCharacterChat(${JSONObject.quote(launch.avatar)}, $opts);"
+        )
+    }
+
+    private fun openCharacterInChat(
+        avatar: String,
+        name: String,
+        chatFileName: String? = null,
+        startNew: Boolean = false,
+        greetingIndex: Int = -1
+    ) {
         chatActiveCharacter.text = name.ifBlank { "Trò chuyện" }
+        chatLobbyActive = false
         selectMainTab(MainTab.CHAT)
+        val launch = PendingChatLaunch(avatar, chatFileName, startNew, greetingIndex)
         if (webBridgeReady) {
-            pendingChatAvatar = null
-            callBridge("window.__stCardStudioBridge?.openCharacterChat(${JSONObject.quote(avatar)});")
+            pendingChatLaunch = null
+            dispatchChatLaunchToBridge(launch)
         } else {
-            pendingChatAvatar = avatar
+            pendingChatLaunch = launch
             Toast.makeText(this, "Đang kết nối phiên trò chuyện...", Toast.LENGTH_SHORT).show()
         }
     }
@@ -368,16 +463,163 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+
+    private fun parseOptionPairs(arr: JSONArray?): List<Pair<String, String>> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<Pair<String, String>>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val value = o.optString("value", "")
+            val label = o.optString("label", value).ifBlank { value }
+            list.add(value to label)
+        }
+        return list
+    }
+
+    private fun showQuickSwitchDialog(stateJson: String) {
+        val state = try { JSONObject(stateJson) } catch (_: Exception) {
+            Toast.makeText(this, "Không đọc được trạng thái chuyển nhanh.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val providerObj = state.optJSONObject("provider") ?: JSONObject()
+        val modelObj = state.optJSONObject("model") ?: JSONObject()
+        val presetObj = state.optJSONObject("preset") ?: JSONObject()
+        val personaObj = state.optJSONObject("persona") ?: JSONObject()
+
+        val providerLabel = providerObj.optString("label", "").ifBlank { "(Chưa chọn)" }
+        val modelLabel = modelObj.optString("label", "").ifBlank { "(Chưa chọn)" }
+        val presetLabel = presetObj.optString("label", "").ifBlank { "(Mặc định)" }
+        val personaLabel = personaObj.optString("currentLabel", "").ifBlank { "(Mặc định)" }
+
+        val rows = arrayOf(
+            "Nhà cung cấp: $providerLabel",
+            "Mô hình: $modelLabel",
+            "Preset: $presetLabel",
+            "Hồ sơ nhân vật: $personaLabel"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Chuyển nhanh cấu hình")
+            .setItems(rows) { _, which ->
+                when (which) {
+                    0 -> showQuickOptionPicker(
+                        title = "Chọn nhà cung cấp",
+                        options = parseOptionPairs(providerObj.optJSONArray("options")),
+                        currentValue = providerObj.optString("value", "")
+                    ) { value ->
+                        waitingQuickSwitchDialog = true
+                        callBridge("window.__stCardStudioBridge?.setQuickProvider(${JSONObject.quote(value)});")
+                    }
+                    1 -> {
+                        val modelOptions = parseOptionPairs(modelObj.optJSONArray("options"))
+                        val isInput = modelObj.optBoolean("isInput", false)
+                        val curModel = modelObj.optString("value", "")
+                        if (isInput || modelOptions.isEmpty()) {
+                            promptCustomModelInput(curModel)
+                        } else {
+                            showQuickModelPicker(modelOptions, curModel)
+                        }
+                    }
+                    2 -> showQuickOptionPicker(
+                        title = "Chọn Preset",
+                        options = parseOptionPairs(presetObj.optJSONArray("options")),
+                        currentValue = presetObj.optString("value", "")
+                    ) { value ->
+                        waitingQuickSwitchDialog = true
+                        callBridge("window.__stCardStudioBridge?.setQuickPreset(${JSONObject.quote(value)});")
+                    }
+                    3 -> showQuickOptionPicker(
+                        title = "Chọn hồ sơ nhân vật (Persona)",
+                        options = parseOptionPairs(personaObj.optJSONArray("options")),
+                        currentValue = personaObj.optString("currentValue", "")
+                    ) { value ->
+                        waitingQuickSwitchDialog = true
+                        callBridge("window.__stCardStudioBridge?.setQuickPersona(${JSONObject.quote(value)});")
+                    }
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun showQuickOptionPicker(
+        title: String,
+        options: List<Pair<String, String>>,
+        currentValue: String,
+        onSelected: (String) -> Unit
+    ) {
+        if (options.isEmpty()) {
+            Toast.makeText(this, "Chưa có mục nào khả dụng.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = options.map { it.second }.toTypedArray()
+        val checkedIdx = options.indexOfFirst { it.first == currentValue }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                val chosen = options.getOrNull(which)?.first ?: return@setSingleChoiceItems
+                dialog.dismiss()
+                onSelected(chosen)
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun showQuickModelPicker(options: List<Pair<String, String>>, currentValue: String) {
+        val labels = options.map { it.second }.toTypedArray()
+        val checkedIdx = options.indexOfFirst { it.first == currentValue }
+        AlertDialog.Builder(this)
+            .setTitle("Chọn mô hình")
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                val chosen = options.getOrNull(which)?.first ?: return@setSingleChoiceItems
+                dialog.dismiss()
+                waitingQuickSwitchDialog = true
+                callBridge("window.__stCardStudioBridge?.setQuickModel(${JSONObject.quote(chosen)});")
+            }
+            .setNeutralButton("Nhập tên mô hình") { _, _ ->
+                promptCustomModelInput(currentValue)
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun promptCustomModelInput(currentValue: String) {
+        val input = EditText(this).apply {
+            setText(currentValue)
+            hint = "Nhập mã mô hình (ví dụ: gemini-2.5-pro)"
+            setTextColor(getColor(R.color.cs_text_primary))
+            setHintTextColor(getColor(R.color.cs_text_secondary))
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Nhập mã mô hình")
+            .setView(box)
+            .setPositiveButton("Áp dụng") { _, _ ->
+                val value = input.text?.toString()?.trim().orEmpty()
+                if (value.isNotBlank()) {
+                    waitingQuickSwitchDialog = true
+                    callBridge("window.__stCardStudioBridge?.setQuickModel(${JSONObject.quote(value)});")
+                }
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
     inner class CardStudioHostInterface {
         @JavascriptInterface
         fun onWebViewReady() {
             runOnUiThread {
                 webBridgeReady = true
                 callBridge("window.__stCardStudioBridge?.setMode(${JSONObject.quote(activeWebViewMode)});")
-                val pending = pendingChatAvatar
-                if (!pending.isNullOrBlank()) {
-                    pendingChatAvatar = null
-                    callBridge("window.__stCardStudioBridge?.openCharacterChat(${JSONObject.quote(pending)});")
+                val pending = pendingChatLaunch
+                if (pending != null) {
+                    pendingChatLaunch = null
+                    dispatchChatLaunchToBridge(pending)
                 }
             }
         }
@@ -386,6 +628,27 @@ class MainActivity : AppCompatActivity() {
         fun onActiveCharacterChanged(name: String, avatar: String) {
             runOnUiThread {
                 chatActiveCharacter.text = if (name.isNotBlank()) name else "Trò chuyện"
+            }
+        }
+
+        @JavascriptInterface
+        fun onQuickSwitchSummaryChanged(summary: String) {
+            runOnUiThread {
+                btnChatQuickSwitch.text = if (summary.isNotBlank()) {
+                    summary
+                } else {
+                    "Chuyển nhanh: Mô hình · Preset · Hồ sơ"
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onQuickSwitchState(stateJson: String) {
+            runOnUiThread {
+                if (waitingQuickSwitchDialog) {
+                    waitingQuickSwitchDialog = false
+                    showQuickSwitchDialog(stateJson)
+                }
             }
         }
 
@@ -432,6 +695,7 @@ class MainActivity : AppCompatActivity() {
                 injectCharacterStudio(view)
                 injectLorebookStudio(view)
                 injectExtensionStudio(view)
+                injectApiStudio(view)
                 injectCardStudioBridge(view)
             }
 
@@ -727,6 +991,26 @@ class MainActivity : AppCompatActivity() {
             view.evaluateJavascript(styleCode + "\n" + js, null)
         } catch (error: Exception) {
             android.util.Log.e("ExtensionStudio", "Unable to load Extension Studio", error)
+        }
+    }
+
+    private fun injectApiStudio(view: WebView?) {
+        view ?: return
+        try {
+            val css = assets.open("st-api-studio.css")
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val js = assets.open("st-api-studio.js")
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val styleCode = "(function() {" +
+                "if (document.getElementById('st-api-studio-style')) return;" +
+                "var style = document.createElement('style');" +
+                "style.id = 'st-api-studio-style';" +
+                "style.textContent = " + JSONObject.quote(css) + ";" +
+                "document.head.appendChild(style);" +
+                "})();"
+            view.evaluateJavascript(styleCode + "\n" + js, null)
+        } catch (error: Exception) {
+            android.util.Log.e("ApiStudio", "Unable to load API Studio", error)
         }
     }
 
@@ -1062,8 +1346,8 @@ class MainActivity : AppCompatActivity() {
                 selectMainTab(MainTab.SETTINGS)
                 return true
             }
-            if (currentTab == MainTab.CHAT && webView.canGoBack()) {
-                webView.goBack()
+            if (currentTab == MainTab.CHAT && !chatLobbyActive) {
+                showChatLobby(refresh = true)
                 return true
             }
             if (currentTab != MainTab.CHARACTERS) {

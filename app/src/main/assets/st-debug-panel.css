@@ -345,3 +345,67 @@
     padding: 8px;
     border-top: 1px solid #334155;
 }
+
+#st-debug-panel .st-db-group {
+    margin-bottom: 10px;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    background: #0b1120;
+    overflow: hidden;
+}
+#st-debug-panel .st-db-group-summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 8px 10px;
+    background: #172033;
+    border-bottom: 1px solid #1e293b;
+}
+#st-debug-panel .st-db-group-title {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #38bdf8;
+    display: inline;
+}
+#st-debug-panel .st-db-group-body {
+    padding: 8px;
+}
+#st-debug-panel .st-db-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+#st-debug-panel .st-db-badge {
+    font-size: 11px;
+    font-weight: 500;
+    color: #34d399;
+}
+#st-debug-panel .st-db-model-tag {
+    font-size: 11px;
+    color: #38bdf8;
+    margin-left: 6px;
+}
+#st-debug-panel .st-db-url {
+    font-family: monospace;
+    font-size: 11px;
+    color: #94a3b8;
+    margin-left: 6px;
+    word-break: break-all;
+}
+#st-debug-panel .st-db-state-box {
+    margin-bottom: 10px;
+    padding: 8px;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    background: #0f172a;
+}
+#st-debug-panel .st-db-state-box pre {
+    margin: 0 0 8px 0;
+    white-space: pre-wrap;
+    font-family: monospace;
+    font-size: 11px;
+    color: #cbd5e1;
+}

@@ -13,6 +13,7 @@
     'rightNavDrawerIcon': 'Mở quản lý nhân vật',
     'WIDrawerIcon': 'Mở Lorebook',
     'options_button': 'Mở tùy chọn trò chuyện',
+    'extensionsMenuButton': 'Mở tiện ích mở rộng',
     'send_but': 'Gửi tin nhắn',
     'send_textarea': 'Nhập tin nhắn',
     'swipe_left': 'Xem phản hồi trước',
@@ -382,9 +383,28 @@
       }
     }
   }
+  function markChatMessageHeadings() {
+    for (const nameEl of document.querySelectorAll('#chat .mes .name_text')) {
+      if (!nameEl.hasAttribute('role')) {
+        setAttr(nameEl, 'role', 'heading');
+      }
+      if (!nameEl.hasAttribute('aria-level')) {
+        setAttr(nameEl, 'aria-level', '3');
+      }
+    }
+    for (const reasoning of document.querySelectorAll('#chat .mes_reasoning_header')) {
+      if (!reasoning.hasAttribute('role')) {
+        setAttr(reasoning, 'role', 'button');
+      }
+      if (!reasoning.hasAttribute('aria-label')) {
+        setAttr(reasoning, 'aria-label', 'Quá trình suy nghĩ');
+      }
+    }
+  }
   function scan() {
     if (!document.body) return;
     synchronizeClosedDrawers();
+    markChatMessageHeadings();
     for (const el of document.querySelectorAll(INTERACTIVE)) ensureAction(el);
     for (const el of document.querySelectorAll('img,i.fa,i.fas,i.far,i.fa-solid,i.fa-regular')) {
       hideDecoration(el);

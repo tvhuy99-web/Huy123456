@@ -65,6 +65,16 @@
             body.st-cs-mode-extensions #top-bar {
                 display: none !important;
             }
+            body.st-cs-mode-preset #sheld,
+            body.st-cs-mode-api #sheld,
+            body.st-cs-mode-persona #sheld,
+            body.st-cs-mode-extensions #sheld {
+                display: none !important;
+            }
+            body.st-cs-mode-preset #top-settings-holder .drawer-toggle,
+            body.st-cs-mode-api #top-settings-holder .drawer-toggle,
+            body.st-cs-mode-persona #top-settings-holder .drawer-toggle,
+            body.st-cs-mode-extensions #top-settings-holder .drawer-toggle,
             body.st-cs-mode-preset #top-settings-holder .drawer-icon,
             body.st-cs-mode-api #top-settings-holder .drawer-icon,
             body.st-cs-mode-persona #top-settings-holder .drawer-icon,
@@ -75,31 +85,122 @@
             body.st-cs-mode-api .drawer-content.openDrawer,
             body.st-cs-mode-persona .drawer-content.openDrawer,
             body.st-cs-mode-extensions .drawer-content.openDrawer {
+                display: flex !important;
+                flex-direction: column !important;
+                position: fixed !important;
+                inset: 0 !important;
                 top: 0 !important;
+                left: 0 !important;
+                right: 0 !important;
+                bottom: 0 !important;
+                width: 100% !important;
+                max-width: 100% !important;
                 height: 100dvh !important;
                 max-height: 100dvh !important;
+                overflow-y: auto !important;
+                z-index: 2000 !important;
             }
         `;
         document.head.appendChild(style);
     }
 
-    function closeAllDrawers() {
-        document.querySelectorAll('#top-settings-holder .drawer-icon.openIcon').forEach(icon => {
-            try { icon.click(); } catch (_) {}
+    const DRAWER_MODES = {
+        preset: {
+            toggle: '#ai-config-button .drawer-toggle',
+            icon: '#leftNavDrawerIcon, #ai-config-button .drawer-icon',
+            content: '#left-nav-panel, #ai-config-button .drawer-content',
+        },
+        api: {
+            toggle: '#sys-settings-button .drawer-toggle',
+            icon: '#API-status-top, #sys-settings-button .drawer-icon',
+            content: '#rm_api_block, #sys-settings-button .drawer-content',
+        },
+        persona: {
+            toggle: '#persona-management-button .drawer-toggle',
+            icon: '#persona-management-button .drawer-icon',
+            content: '#PersonaManagement, #persona-management-button .drawer-content',
+        },
+        extensions: {
+            toggle: '#extensions-settings-button .drawer-toggle',
+            icon: '#extensions-settings-button .drawer-icon',
+            content: '#rm_extensions_block, #extensions-settings-button .drawer-content',
+        },
+    };
+
+    let currentMode = 'chat';
+    let drawerRetryTimer = null;
+
+    function closeAllDrawers(exceptContent) {
+        document.querySelectorAll('#top-settings-holder .drawer-content.openDrawer').forEach(panel => {
+            if (exceptContent && panel === exceptContent) return;
+            const holder = panel.closest('.drawer');
+            const toggle = holder?.querySelector('.drawer-toggle') || holder?.querySelector('.drawer-icon');
+            if (toggle) {
+                try { toggle.click(); } catch (_) {}
+            }
+            if (panel.classList.contains('openDrawer')) {
+                panel.classList.remove('openDrawer');
+                panel.classList.add('closedDrawer');
+                panel.setAttribute('inert', '');
+                const icon = holder?.querySelector('.drawer-icon');
+                if (icon) {
+                    icon.classList.remove('openIcon');
+                    icon.classList.add('closedIcon');
+                }
+            }
         });
     }
 
-    function openDrawerByIcon(selector) {
-        const target = document.querySelector(selector);
-        if (!target) return false;
-        const alreadyOpen = target.classList.contains('openIcon');
-        document.querySelectorAll('#top-settings-holder .drawer-icon.openIcon').forEach(icon => {
-            if (icon !== target) {
-                try { icon.click(); } catch (_) {}
+    function openDrawerForMode(mode, attempt = 0) {
+        if (drawerRetryTimer) {
+            clearTimeout(drawerRetryTimer);
+            drawerRetryTimer = null;
+        }
+        const cfg = DRAWER_MODES[mode];
+        if (!cfg) return false;
+
+        const content = document.querySelector(cfg.content);
+        const toggle = document.querySelector(cfg.toggle);
+        const icon = document.querySelector(cfg.icon);
+        if (!content) {
+            if (attempt < 25) {
+                drawerRetryTimer = setTimeout(() => {
+                    if (currentMode === mode) openDrawerForMode(mode, attempt + 1);
+                }, 250);
             }
-        });
-        if (!alreadyOpen) {
-            target.click();
+            return false;
+        }
+
+        closeAllDrawers(content);
+
+        if (!content.classList.contains('openDrawer')) {
+            const trigger = toggle || icon;
+            if (trigger) {
+                try { trigger.click(); } catch (_) {}
+                if (window.jQuery) {
+                    try { window.jQuery(trigger).trigger('click'); } catch (_) {}
+                }
+            }
+        }
+
+        if (!content.classList.contains('openDrawer')) {
+            content.classList.remove('closedDrawer');
+            content.classList.add('openDrawer');
+            content.removeAttribute('inert');
+            if (icon) {
+                icon.classList.remove('closedIcon');
+                icon.classList.add('openIcon');
+            }
+        } else {
+            content.removeAttribute('inert');
+        }
+
+        if (attempt < 6) {
+            drawerRetryTimer = setTimeout(() => {
+                if (currentMode === mode && !content.classList.contains('openDrawer')) {
+                    openDrawerForMode(mode, attempt + 1);
+                }
+            }, 300);
         }
         return true;
     }
@@ -107,21 +208,23 @@
     function setMode(mode) {
         ensureStyle();
         const normalized = mode || 'chat';
+        currentMode = normalized;
         for (const cls of MODE_CLASSES) {
             document.body.classList.remove(cls);
         }
         document.body.classList.add('st-cs-mode-' + normalized);
 
         if (normalized === 'chat') {
-            closeAllDrawers();
-        } else if (normalized === 'preset') {
-            openDrawerByIcon('#ai-config-button .drawer-icon');
-        } else if (normalized === 'api') {
-            openDrawerByIcon('#sys-settings-button .drawer-icon');
-        } else if (normalized === 'persona') {
-            openDrawerByIcon('#persona-management-button .drawer-icon');
-        } else if (normalized === 'extensions') {
-            openDrawerByIcon('#extensions-settings-button .drawer-icon');
+            if (drawerRetryTimer) {
+                clearTimeout(drawerRetryTimer);
+                drawerRetryTimer = null;
+            }
+            closeAllDrawers(null);
+        } else if (DRAWER_MODES[normalized]) {
+            openDrawerForMode(normalized, 0);
+            if (normalized === 'api') {
+                setTimeout(() => window.__stApiStudio?.refresh(), 180);
+            }
         }
         return true;
     }
@@ -141,8 +244,38 @@
         } catch (_) {}
     }
 
-    async function openCharacterChat(avatarFileName) {
+    async function applyGreetingIndex(mod, greetingIndex) {
+        if (typeof greetingIndex !== 'number' || greetingIndex <= 0) return;
+        const chatArr = mod.chat;
+        if (Array.isArray(chatArr) && chatArr.length === 1 && chatArr[0]) {
+            const first = chatArr[0];
+            if (Array.isArray(first.swipes) && greetingIndex < first.swipes.length) {
+                first.swipe_id = greetingIndex;
+                first.mes = first.swipes[greetingIndex];
+                if (typeof mod.saveChatConditional === 'function') {
+                    await mod.saveChatConditional();
+                }
+                if (typeof mod.reloadCurrentChat === 'function') {
+                    await mod.reloadCurrentChat();
+                }
+                return;
+            }
+        }
+        const swipeBtn = document.querySelector('#chat .mes[mesid="0"] .swipe_right');
+        if (swipeBtn) {
+            for (let i = 0; i < greetingIndex; i += 1) {
+                swipeBtn.click();
+            }
+        }
+    }
+
+    async function openCharacterChat(avatarFileName, options) {
         try {
+            const opts = (options && typeof options === 'object') ? options : {};
+            const chatFileName = typeof opts.chatFileName === 'string' ? opts.chatFileName.trim() : '';
+            const startNew = Boolean(opts.startNew);
+            const greetingIndex = typeof opts.greetingIndex === 'number' ? opts.greetingIndex : -1;
+
             const mod = await getScriptModule();
             if (typeof mod.getCharacters === 'function') {
                 await mod.getCharacters();
@@ -155,6 +288,21 @@
             }
             if (String(mod.this_chid) !== String(chid)) {
                 await mod.selectCharacterById(chid);
+            }
+            if (chatFileName) {
+                const fileId = chatFileName.replace(/\.jsonl$/i, '');
+                if (typeof mod.openCharacterChat === 'function') {
+                    await mod.openCharacterChat(fileId);
+                }
+            } else if (startNew) {
+                if (typeof mod.doNewChat === 'function') {
+                    await mod.doNewChat({ deleteCurrentChat: false });
+                } else {
+                    startNewChat();
+                }
+                await applyGreetingIndex(mod, greetingIndex);
+            } else if (greetingIndex > 0) {
+                await applyGreetingIndex(mod, greetingIndex);
             }
             setMode('chat');
             await reportActiveCharacter();
@@ -209,6 +357,420 @@
         return false;
     }
 
+
+    let powerUserModulePromise = null;
+    let personasModulePromise = null;
+    let lastQuickSummaryKey = '';
+
+    function getPowerUserModule() {
+        if (!powerUserModulePromise) {
+            powerUserModulePromise = import(new URL('scripts/power-user.js', document.baseURI).href);
+        }
+        return powerUserModulePromise;
+    }
+
+    function getPersonasModule() {
+        if (!personasModulePromise) {
+            personasModulePromise = import(new URL('scripts/personas.js', document.baseURI).href);
+        }
+        return personasModulePromise;
+    }
+
+    const SOURCE_MODEL_SELECT_MAP = {
+        openai: 'model_openai_select',
+        claude: 'model_claude_select',
+        openrouter: 'model_openrouter_select',
+        ai21: 'model_ai21_select',
+        makersuite: 'model_google_select',
+        vertexai: 'model_vertexai_select',
+        mistralai: 'model_mistralai_select',
+        custom: 'model_custom_select',
+        cohere: 'model_cohere_select',
+        perplexity: 'model_perplexity_select',
+        groq: 'model_groq_select',
+        deepseek: 'model_deepseek_select',
+        xai: 'model_xai_select',
+        aimlapi: 'model_aimlapi_select',
+        nanogpt: 'model_nanogpt_select',
+        moonshot: 'model_moonshot_select',
+        fireworks: 'model_fireworks_select',
+        cometapi: 'model_cometapi_select',
+        azure_openai: 'model_azure_openai_select',
+        electronhub: 'model_electronhub_select',
+        chutes: 'model_chutes_select',
+        siliconflow: 'model_siliconflow_select',
+        zai: 'model_zai_select',
+        pollinations: 'model_pollinations_select',
+    };
+
+    function readSelectOptions(selectEl) {
+        if (!selectEl || !selectEl.options) return [];
+        const out = [];
+        for (const opt of Array.from(selectEl.options)) {
+            const val = String(opt.value ?? '');
+            const label = String(opt.textContent || val).replace(/\s+/g, ' ').trim();
+            if (!label && !val) continue;
+            out.push({ value: val, label: label || val });
+        }
+        return out;
+    }
+
+    function getSelectedLabel(selectEl) {
+        if (!selectEl) return '';
+        const idx = selectEl.selectedIndex;
+        if (idx >= 0 && selectEl.options && selectEl.options[idx]) {
+            return String(selectEl.options[idx].textContent || selectEl.options[idx].value || '').replace(/\s+/g, ' ').trim();
+        }
+        return String(selectEl.value || '').trim();
+    }
+
+    function findActiveModelControl() {
+        const sourceSelect = document.getElementById('chat_completion_source');
+        const sourceVal = sourceSelect ? String(sourceSelect.value || '') : '';
+        if (sourceVal === 'custom') {
+            const customInput = document.getElementById('custom_model_id');
+            if (customInput) {
+                return { kind: 'input', el: customInput };
+            }
+        }
+        const mappedId = SOURCE_MODEL_SELECT_MAP[sourceVal];
+        if (mappedId) {
+            const mappedEl = document.getElementById(mappedId);
+            if (mappedEl && mappedEl.tagName === 'SELECT') {
+                return { kind: 'select', el: mappedEl };
+            }
+        }
+        const allModelSelects = Array.from(document.querySelectorAll('#openai_api select[id^="model_"], select[id^="model_"]'));
+        for (const sel of allModelSelects) {
+            const container = sel.closest('[data-source]');
+            if (container && sourceVal && container.getAttribute('data-source') === sourceVal) {
+                return { kind: 'select', el: sel };
+            }
+        }
+        for (const sel of allModelSelects) {
+            const style = window.getComputedStyle(sel);
+            if (style.display !== 'none' && style.visibility !== 'hidden') {
+                return { kind: 'select', el: sel };
+            }
+        }
+        return { kind: 'none', el: null };
+    }
+
+    function findActivePresetSelect() {
+        const mainApi = document.getElementById('main_api')?.value || 'openai';
+        const byApi = {
+            openai: 'settings_preset_openai',
+            textgenerationwebui: 'settings_preset_textgenerationwebui',
+            kobold: 'settings_preset_kobold',
+            novel: 'settings_preset_novel',
+        };
+        const candidateId = byApi[mainApi] || 'settings_preset_openai';
+        return document.getElementById(candidateId) || document.getElementById('settings_preset_openai');
+    }
+
+    async function readPersonasList() {
+        try {
+            const puMod = await getPowerUserModule();
+            const scriptMod = await getScriptModule();
+            const powerUser = puMod.power_user || {};
+            const personasMap = powerUser.personas || {};
+            const currentAvatar = String(scriptMod.user_avatar || '');
+            const items = Object.entries(personasMap).map(([avatarId, name]) => ({
+                value: String(avatarId),
+                label: String(name || avatarId).trim() || String(avatarId),
+            }));
+            items.sort((a, b) => a.label.localeCompare(b.label));
+            const currentItem = items.find(i => i.value === currentAvatar);
+            return {
+                currentValue: currentAvatar,
+                currentLabel: currentItem ? currentItem.label : (String(scriptMod.name1 || '') || 'Mặc định'),
+                options: items,
+            };
+        } catch (_) {
+            return { currentValue: '', currentLabel: '', options: [] };
+        }
+    }
+
+    async function buildQuickSwitchState() {
+        const providerSelect = document.getElementById('chat_completion_source') || document.getElementById('main_api');
+        const modelControl = findActiveModelControl();
+        const presetSelect = findActivePresetSelect();
+        const personaData = await readPersonasList();
+
+        const providerValue = providerSelect ? String(providerSelect.value || '') : '';
+        const providerLabel = getSelectedLabel(providerSelect);
+        const providerOptions = readSelectOptions(providerSelect);
+
+        let modelValue = '';
+        let modelLabel = '';
+        let modelOptions = [];
+        let modelIsInput = false;
+        if (modelControl.kind === 'select' && modelControl.el) {
+            modelValue = String(modelControl.el.value || '');
+            modelLabel = getSelectedLabel(modelControl.el) || modelValue;
+            modelOptions = readSelectOptions(modelControl.el);
+        } else if (modelControl.kind === 'input' && modelControl.el) {
+            modelIsInput = true;
+            modelValue = String(modelControl.el.value || '').trim();
+            modelLabel = modelValue || '(Chưa nhập mô hình)';
+        }
+
+        const presetValue = presetSelect ? String(presetSelect.value || '') : '';
+        const presetLabel = getSelectedLabel(presetSelect);
+        const presetOptions = readSelectOptions(presetSelect);
+
+        return {
+            provider: { value: providerValue, label: providerLabel, options: providerOptions },
+            model: { value: modelValue, label: modelLabel, options: modelOptions, isInput: modelIsInput },
+            preset: { value: presetValue, label: presetLabel, options: presetOptions },
+            persona: personaData,
+        };
+    }
+
+    async function reportQuickSwitchSummary() {
+        try {
+            const state = await buildQuickSwitchState();
+            const parts = [];
+            if (state.model.label) parts.push(state.model.label);
+            else if (state.provider.label) parts.push(state.provider.label);
+            if (state.preset.label) parts.push(state.preset.label);
+            if (state.persona.currentLabel) parts.push(state.persona.currentLabel);
+            const summary = parts.join(' · ');
+            if (summary === lastQuickSummaryKey) return;
+            lastQuickSummaryKey = summary;
+            window.STCardStudioHost?.onQuickSwitchSummaryChanged(summary);
+        } catch (_) {}
+    }
+
+    async function requestQuickSwitchState() {
+        try {
+            const state = await buildQuickSwitchState();
+            window.STCardStudioHost?.onQuickSwitchState(JSON.stringify(state));
+            return true;
+        } catch (err) {
+            window.STCardStudioHost?.onBridgeResult('quickSwitch', false, String(err?.message || err));
+            return false;
+        }
+    }
+
+    function dispatchChange(el) {
+        if (!el) return;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        if (window.jQuery) {
+            try { window.jQuery(el).trigger('change'); } catch (_) {}
+        }
+    }
+
+    async function setQuickProvider(value) {
+        try {
+            const mainApi = document.getElementById('main_api');
+            const providerSelect = document.getElementById('chat_completion_source');
+            if (providerSelect) {
+                if (mainApi && mainApi.value !== 'openai') {
+                    mainApi.value = 'openai';
+                    dispatchChange(mainApi);
+                }
+                providerSelect.value = String(value);
+                dispatchChange(providerSelect);
+            } else if (mainApi) {
+                mainApi.value = String(value);
+                dispatchChange(mainApi);
+            }
+            setTimeout(() => {
+                reportQuickSwitchSummary();
+                requestQuickSwitchState();
+            }, 250);
+            return true;
+        } catch (err) {
+            window.STCardStudioHost?.onBridgeResult('setQuickProvider', false, String(err?.message || err));
+            return false;
+        }
+    }
+
+    async function setQuickModel(value) {
+        try {
+            const control = findActiveModelControl();
+            if (!control.el) {
+                window.STCardStudioHost?.onBridgeResult('setQuickModel', false, 'Không tìm thấy danh sách mô hình cho nhà cung cấp hiện tại.');
+                return false;
+            }
+            if (control.kind === 'select') {
+                const strVal = String(value);
+                let exists = Array.from(control.el.options).some(o => o.value === strVal);
+                if (!exists && strVal) {
+                    const opt = document.createElement('option');
+                    opt.value = strVal;
+                    opt.textContent = strVal;
+                    control.el.appendChild(opt);
+                }
+                control.el.value = strVal;
+                dispatchChange(control.el);
+            } else if (control.kind === 'input') {
+                control.el.value = String(value);
+                dispatchChange(control.el);
+            }
+            setTimeout(() => {
+                reportQuickSwitchSummary();
+                requestQuickSwitchState();
+            }, 200);
+            return true;
+        } catch (err) {
+            window.STCardStudioHost?.onBridgeResult('setQuickModel', false, String(err?.message || err));
+            return false;
+        }
+    }
+
+    async function setQuickPreset(value) {
+        try {
+            const presetSelect = findActivePresetSelect();
+            if (!presetSelect) {
+                window.STCardStudioHost?.onBridgeResult('setQuickPreset', false, 'Không tìm thấy danh sách Preset.');
+                return false;
+            }
+            presetSelect.value = String(value);
+            dispatchChange(presetSelect);
+            setTimeout(() => {
+                reportQuickSwitchSummary();
+                requestQuickSwitchState();
+            }, 250);
+            return true;
+        } catch (err) {
+            window.STCardStudioHost?.onBridgeResult('setQuickPreset', false, String(err?.message || err));
+            return false;
+        }
+    }
+
+    async function setQuickPersona(avatarId) {
+        try {
+            const personasMod = await getPersonasModule();
+            if (typeof personasMod.setUserAvatar === 'function') {
+                await personasMod.setUserAvatar(String(avatarId));
+            } else {
+                const tile = document.querySelector(`.avatar-container[data-avatar-id="${CSS.escape(String(avatarId))}"]`);
+                if (tile) tile.click();
+            }
+            setTimeout(() => {
+                reportQuickSwitchSummary();
+                requestQuickSwitchState();
+            }, 250);
+            return true;
+        } catch (err) {
+            window.STCardStudioHost?.onBridgeResult('setQuickPersona', false, String(err?.message || err));
+            return false;
+        }
+    }
+
+
+    let firstRunHandled = false;
+
+    function findFirstRunPersonaPopup() {
+        const candidates = Array.from(document.querySelectorAll('dialog.popup, .popup, #dialogue_popup'));
+        for (const el of candidates) {
+            const style = window.getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') continue;
+            const text = String(el.textContent || '');
+            const isPersonaPrompt = /nhân cách của bạn|your persona|chọn một cái tên nhân vật|choose a persona name/i.test(text);
+            if (!isPersonaPrompt) continue;
+            const input = el.querySelector('input.popup-input, #dialogue_popup_input, input[type="text"], textarea');
+            const okBtn = el.querySelector('.popup-button-ok, #dialogue_popup_ok, button.menu_button');
+            if (input && okBtn) {
+                return { popup: el, input, okBtn };
+            }
+        }
+        return null;
+    }
+
+    async function handleSmartFirstRunPersonaPopup() {
+        if (firstRunHandled) return;
+        const found = findFirstRunPersonaPopup();
+        if (!found) return;
+
+        try {
+            const puMod = await getPowerUserModule();
+            const powerUser = puMod.power_user || {};
+            const personasMap = powerUser.personas || {};
+            const entries = Object.entries(personasMap)
+                .map(([avatarId, name]) => ({ avatarId: String(avatarId), name: String(name || '').trim() }))
+                .filter(item => item.name.length > 0);
+
+            const defaultId = String(powerUser.default_persona || '').trim();
+            let chosen = defaultId ? entries.find(e => e.avatarId === defaultId) : null;
+            if (!chosen) {
+                chosen = entries.find(e => e.name.toLowerCase() !== 'user') || null;
+            }
+
+            if (chosen) {
+                firstRunHandled = true;
+                found.input.value = chosen.name;
+                dispatchChange(found.input);
+                try {
+                    const personasMod = await getPersonasModule();
+                    if (typeof personasMod.setUserAvatar === 'function') {
+                        await personasMod.setUserAvatar(chosen.avatarId);
+                    }
+                } catch (_) {}
+                found.okBtn.click();
+                setTimeout(() => {
+                    if (DRAWER_MODES[currentMode]) {
+                        openDrawerForMode(currentMode, 0);
+                    }
+                    reportQuickSwitchSummary();
+                }, 350);
+                return;
+            }
+
+            if (!found.okBtn.dataset.stCsReopenBound) {
+                found.okBtn.dataset.stCsReopenBound = '1';
+                found.okBtn.addEventListener('click', () => {
+                    const enteredName = String(found.input.value || '').trim();
+                    firstRunHandled = true;
+                    setTimeout(async () => {
+                        try {
+                            if (enteredName) {
+                                const scriptMod = await getScriptModule();
+                                const puMod = await getPowerUserModule();
+                                const personasMod = await getPersonasModule();
+                                const powerUser = puMod.power_user;
+                                if (powerUser) {
+                                    if (!powerUser.personas || typeof powerUser.personas !== 'object') {
+                                        powerUser.personas = {};
+                                    }
+                                    const avatarId = String(scriptMod.user_avatar || 'user-default.png').trim() || 'user-default.png';
+                                    powerUser.personas[avatarId] = enteredName;
+                                    if (!powerUser.default_persona) {
+                                        powerUser.default_persona = avatarId;
+                                    }
+                                    if (typeof personasMod.initPersonas === 'function') {
+                                        personasMod.initPersonas();
+                                    }
+                                    if (typeof scriptMod.saveSettingsDebounced === 'function') {
+                                        scriptMod.saveSettingsDebounced();
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        if (DRAWER_MODES[currentMode]) {
+                            openDrawerForMode(currentMode, 0);
+                        }
+                        reportQuickSwitchSummary();
+                    }, 350);
+                }, { once: true });
+            }
+        } catch (_) {}
+    }
+
+    function watchFirstRunPersonaPopup() {
+        let ticks = 0;
+        const timer = setInterval(() => {
+            ticks += 1;
+            handleSmartFirstRunPersonaPopup();
+            if (firstRunHandled || ticks >= 40) {
+                clearInterval(timer);
+            }
+        }, 400);
+    }
+
     function attachEventListeners() {
         getScriptModule().then(mod => {
             const events = mod.eventSource;
@@ -218,16 +780,30 @@
                     events.on(types.CHARACTER_SELECTED, () => reportActiveCharacter());
                 }
                 if (types.CHAT_CHANGED) {
-                    events.on(types.CHAT_CHANGED, () => reportActiveCharacter());
+                    events.on(types.CHAT_CHANGED, () => {
+                        reportActiveCharacter();
+                        reportQuickSwitchSummary();
+                    });
+                }
+                if (types.SETTINGS_UPDATED) {
+                    events.on(types.SETTINGS_UPDATED, () => reportQuickSwitchSummary());
+                }
+                if (types.OAI_PRESET_CHANGED_AFTER) {
+                    events.on(types.OAI_PRESET_CHANGED_AFTER, () => reportQuickSwitchSummary());
                 }
                 if (types.APP_READY) {
                     events.on(types.APP_READY, () => {
                         reportActiveCharacter();
+                        reportQuickSwitchSummary();
+                        if (DRAWER_MODES[currentMode]) {
+                            openDrawerForMode(currentMode, 0);
+                        }
                         window.STCardStudioHost?.onWebViewReady();
                     });
                 }
             }
             reportActiveCharacter();
+            reportQuickSwitchSummary();
             window.STCardStudioHost?.onWebViewReady();
         }).catch(() => {});
     }
@@ -240,8 +816,15 @@
         startNewChat,
         openChatHistory,
         reportActiveCharacter,
+        requestQuickSwitchState,
+        reportQuickSwitchSummary,
+        setQuickProvider,
+        setQuickModel,
+        setQuickPreset,
+        setQuickPersona,
     };
 
     ensureStyle();
     attachEventListeners();
+    watchFirstRunPersonaPopup();
 })();

@@ -106,7 +106,105 @@ const get = id => document.getElementById(id);
         setTimeout(render, 100);
     });
     new MutationObserver(syncPresets).observe(preset, { childList:true, subtree:true });
+    function copyPresetJson() {
+        const data = api?.oai_settings || promptManager()?.serviceSettings;
+        if (!data) {
+            window.alert('Chưa tải được dữ liệu Preset để sao chép.');
+            return;
+        }
+        const text = JSON.stringify(data, null, 2);
+        navigator.clipboard.writeText(text).then(() => {
+            window.toastr?.success?.('Đã sao chép JSON Preset.');
+        }).catch(console.error);
+    }
+
+    function openBulkDeleteDialog(focusTarget) {
+        const pm = promptManager();
+        if (!pm?.activeCharacter || !pm.serviceSettings) return;
+        const rows = entries().map(row => ({
+            row,
+            prompt: pm.getPromptById(row.identifier)
+        })).filter(item => item.prompt && pm.isPromptDeletionAllowed(item.prompt) &&
+            !(filter === 'on' && !item.row.enabled) &&
+            !(filter === 'off' && item.row.enabled));
+        if (!rows.length) {
+            window.alert('Không có lời nhắc nào có thể xóa trong bộ lọc hiện tại.');
+            return;
+        }
+        const dialog = document.createElement('dialog');
+        dialog.className = 'st-ps-popup';
+        dialog.setAttribute('aria-label', 'Xóa nhiều lời nhắc');
+        const heading = make('h3', 'Xóa nhiều lời nhắc (' + rows.length + ')');
+        heading.setAttribute('aria-hidden', 'true');
+        dialog.append(heading);
+
+        const selected = new Set();
+        const checks = [];
+        const listWrap = document.createElement('div');
+        listWrap.style.maxHeight = '48vh';
+        listWrap.style.overflowY = 'auto';
+        listWrap.style.display = 'flex';
+        listWrap.style.flexDirection = 'column';
+        listWrap.style.gap = '6px';
+        listWrap.style.margin = '8px 0';
+
+        for (const item of rows) {
+            const label = document.createElement('label');
+            label.style.display = 'flex';
+            label.style.alignItems = 'center';
+            label.style.gap = '8px';
+            label.style.padding = '6px 4px';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.addEventListener('change', () => {
+                if (cb.checked) selected.add(item.row.identifier);
+                else selected.delete(item.row.identifier);
+                delBtn.textContent = selected.size > 0 ? 'Xóa đã chọn (' + selected.size + ')' : 'Xóa đã chọn';
+                delBtn.disabled = selected.size === 0;
+            });
+            checks.push({ cb, id: item.row.identifier });
+            const status = item.row.enabled ? '[Bật] ' : '[Tắt] ';
+            label.append(cb, make('span', status + (item.prompt.name || 'Lời nhắc')));
+            listWrap.append(label);
+        }
+        dialog.append(listWrap);
+
+        const toggleAllBtn = action('Chọn tất cả', () => {
+            const selectAll = selected.size < checks.length;
+            selected.clear();
+            for (const c of checks) {
+                c.cb.checked = selectAll;
+                if (selectAll) selected.add(c.id);
+            }
+            toggleAllBtn.textContent = selectAll ? 'Bỏ chọn tất cả' : 'Chọn tất cả';
+            delBtn.textContent = selected.size > 0 ? 'Xóa đã chọn (' + selected.size + ')' : 'Xóa đã chọn';
+            delBtn.disabled = selected.size === 0;
+        });
+
+        const delBtn = action('Xóa đã chọn', () => {
+            if (!selected.size) return;
+            if (!window.confirm('Xóa ' + selected.size + ' lời nhắc đã chọn?')) return;
+            for (const group of pm.serviceSettings.prompt_order || []) {
+                group.order = (group.order || []).filter(item => !selected.has(item.identifier));
+            }
+            pm.serviceSettings.prompts = (pm.serviceSettings.prompts || [])
+                .filter(item => !selected.has(item.identifier));
+            dialog.close();
+            save();
+        });
+        delBtn.disabled = true;
+
+        dialog.append(toggleAllBtn, delBtn, action('Hủy', () => dialog.close()));
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            if (focusTarget?.isConnected) focusTarget.focus();
+        });
+        document.body.append(dialog);
+        dialog.showModal();
+    }
+
     get('st-ps-options').addEventListener('click', event => {
+        const trigger = event.currentTarget;
         const options = [
             ['Cập nhật thiết lập hiện tại', '#update_oai_preset'],
             ['Lưu thành Preset mới', '#new_oai_preset'],
@@ -114,7 +212,19 @@ const get = id => document.getElementById(id);
             ['Đổi tên', '[data-preset-manager-rename="openai"]'],
             ['Nhập', '#import_oai_preset'],
             ['Xuất', '#export_oai_preset'],
-            ['Xóa', '#delete_oai_preset'],
+            ['Sao chép JSON', () => copyPresetJson()],
+            ['Xóa nhiều lời nhắc', () => openBulkDeleteDialog(trigger)],
+            ['Xóa Preset', '#delete_oai_preset'],
+            ['Chèn lời nhắc đã lưu', () => {
+                const select = get('completion_prompt_manager_footer_append_prompt');
+                if (!select) return;
+                popup('Chèn lời nhắc đã lưu', Array.from(select.options).map(opt => ({
+                    label: opt.textContent, run: () => {
+                        select.value = opt.value;
+                        promptManager().handleAppendPrompt();
+                    }
+                })), trigger);
+            }],
             ['Nhập danh sách lời nhắc', () => promptManager()?.handleImport()],
             ['Xuất danh sách lời nhắc', () => promptManager()?.handleFullExport()],
             ['Khôi phục thứ tự lời nhắc', () => promptManager()?.handleCharacterReset()],
@@ -122,7 +232,7 @@ const get = id => document.getElementById(id);
         ];
         popup('Tùy chọn Preset', options.map(([label, selector]) => ({
             label, run: () => typeof selector === 'function' ? selector() : clickNative(selector)
-        })), event.currentTarget);
+        })), trigger);
     });
     function showTab(which) {
         tab = which;
@@ -254,7 +364,10 @@ const get = id => document.getElementById(id);
                 moving = ''; render();
             }));
         }
-        for (const row of entries()) {
+        const allRows = entries();
+        const addBtn = get('st-ps-add');
+        if (addBtn) addBtn.hidden = allRows.length > 0;
+        for (const row of allRows) {
             const p = pm.getPromptById(row.identifier);
             if (!p || (filter === 'on' && !row.enabled) ||
                 (filter === 'off' && row.enabled)) continue;
@@ -302,7 +415,8 @@ const get = id => document.getElementById(id);
             h.append(title);
             header.append(toggle,h);
             article.append(header);
-            article.append(make('div',p.content || '','st-ps-content'));
+            const bodyText = String(p.content || '').trim();
+            article.append(make('div', bodyText || 'Lời nhắc này chưa có nội dung.', 'st-ps-content'));
             if (moving && moving !== id) {
                 const target = make('div','','st-ps-destinations');
                 target.append(action('Đặt trước lời nhắc này',() => place(id,false)));
@@ -385,7 +499,10 @@ const get = id => document.getElementById(id);
             const details = document.createElement('details');
             details.className = 'st-ps-group';
             details.open = open;
-            details.append(make('summary',name));
+            const summary = make('summary', name);
+            summary.setAttribute('role', 'heading');
+            summary.setAttribute('aria-level', '3');
+            details.append(summary);
             range.append(details);
             return details;
         };
@@ -405,10 +522,16 @@ const get = id => document.getElementById(id);
         const children = Array.from(advancedSettings.children);
         const reasoning = document.createElement('details');
         reasoning.className = 'st-ps-group';
-        reasoning.append(make('summary','Reasoning'));
+        const reasoningSummary = make('summary', 'Reasoning');
+        reasoningSummary.setAttribute('role', 'heading');
+        reasoningSummary.setAttribute('aria-level', '3');
+        reasoning.append(reasoningSummary);
         const other = document.createElement('details');
         other.className = 'st-ps-group';
-        other.append(make('summary','Cấu hình nâng cao'));
+        const otherSummary = make('summary', 'Cấu hình nâng cao');
+        otherSummary.setAttribute('role', 'heading');
+        otherSummary.setAttribute('aria-level', '3');
+        other.append(otherSummary);
         advancedSettings.append(reasoning,other);
         for (const child of children) {
             other.append(child);

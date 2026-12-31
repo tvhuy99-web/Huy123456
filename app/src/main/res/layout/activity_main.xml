@@ -51,7 +51,6 @@
             android:layout_width="match_parent"
             android:layout_height="46dp"
             android:background="@color/cs_bg_slate_800"
-            android:contentDescription="Điều hướng chính"
             app:tabIndicatorColor="@color/cs_accent_sky"
             app:tabIndicatorHeight="3dp"
             app:tabMode="scrollable"
@@ -82,48 +81,85 @@
                 <LinearLayout
                     android:id="@+id/chat_toolbar"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="wrap_content"
                     android:background="@color/cs_bg_slate_800"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="10dp"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="6dp"
                     android:visibility="gone">
 
-                    <TextView
-                        android:id="@+id/chat_active_character"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Trò chuyện"
-                        android:textColor="@color/cs_text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_chat_back_lobby"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="8dp"
+                            android:text="Sảnh"
+                            android:textAllCaps="false"
+                            android:textColor="@color/cs_accent_sky"
+                            android:contentDescription="Quay lại sảnh trò chuyện" />
+
+                        <TextView
+                            android:id="@+id/chat_active_character"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="Trò chuyện"
+                            android:textColor="@color/cs_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_chat_new"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="8dp"
+                            android:text="Mới"
+                            android:textAllCaps="false"
+                            android:textColor="@color/cs_accent_sky"
+                            android:contentDescription="Bắt đầu cuộc trò chuyện mới" />
+
+                        <Button
+                            android:id="@+id/btn_chat_history"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="8dp"
+                            android:text="Lịch sử"
+                            android:textAllCaps="false"
+                            android:textColor="@color/cs_text_primary"
+                            android:contentDescription="Mở lịch sử trò chuyện" />
+                    </LinearLayout>
 
                     <Button
-                        android:id="@+id/btn_chat_new"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:minWidth="0dp"
-                        android:paddingHorizontal="8dp"
-                        android:text="Mới"
+                        android:id="@+id/btn_chat_quick_switch"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:ellipsize="end"
+                        android:gravity="start|center_vertical"
+                        android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="0dp"
+                        android:text="Chuyển nhanh: Mô hình · Preset · Hồ sơ"
                         android:textAllCaps="false"
                         android:textColor="@color/cs_accent_sky"
-                        android:contentDescription="Bắt đầu cuộc trò chuyện mới" />
-
-                    <Button
-                        android:id="@+id/btn_chat_history"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:minWidth="0dp"
-                        android:paddingHorizontal="8dp"
-                        android:text="Lịch sử"
-                        android:textAllCaps="false"
-                        android:textColor="@color/cs_text_primary"
-                        android:contentDescription="Mở lịch sử trò chuyện" />
+                        android:textSize="12sp"
+                        android:contentDescription="Chuyển nhanh nhà cung cấp, mô hình, preset và hồ sơ nhân vật" />
                 </LinearLayout>
 
                 <FrameLayout
@@ -158,6 +194,13 @@
             <include
                 android:id="@+id/panel_lorebooks"
                 layout="@layout/panel_lorebooks"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <include
+                android:id="@+id/panel_chat_lobby"
+                layout="@layout/panel_chat_lobby"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:visibility="gone" />

@@ -5,9 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import android.text.Editable
 import android.text.InputType
-import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -60,21 +58,33 @@ class LorebookTabController(
         "Theo độ sâu (4)"
     )
 
+    private val selectiveLogicLabels = listOf(
+        "AND ANY (0)",
+        "NOT ALL (1)",
+        "NOT ANY (2)",
+        "AND ALL (3)"
+    )
+
+    private val roleLabels = listOf(
+        "Hệ thống (0)",
+        "Người dùng (1)",
+        "Trợ lý (2)"
+    )
+
     private val screenHeading: TextView = root.findViewById(R.id.lore_screen_heading)
     private val btnSelect: Button = root.findViewById(R.id.btn_lore_select)
     private val btnOptions: Button = root.findViewById(R.id.btn_lore_options)
     private val btnFilter: Button = root.findViewById(R.id.btn_lore_filter)
     private val btnAddEntry: Button = root.findViewById(R.id.btn_lore_add_entry)
-    private val searchInput: EditText = root.findViewById(R.id.input_lore_search)
     private val loadingBar: ProgressBar = root.findViewById(R.id.lore_loading)
     private val emptyState: TextView = root.findViewById(R.id.lore_empty_state)
     private val recyclerView: RecyclerView = root.findViewById(R.id.lore_entries_recycler)
 
     private var books: List<LorebookSummary> = emptyList()
+    private var globalLorebooks: Set<String> = emptySet()
     private var currentDoc: LorebookDocument? = null
     private var lastFilteredEntries: List<LorebookEntry> = emptyList()
     private var filterMode: FilterMode = FilterMode.ALL
-    private var searchQuery: String = ""
     private var hasLoadedOnce: Boolean = false
 
     private val adapter = LorebookEntryAdapter(
@@ -94,16 +104,6 @@ class LorebookTabController(
         btnOptions.setOnClickListener { showOptionsMenu() }
         btnFilter.setOnClickListener { showFilterDialog() }
         btnAddEntry.setOnClickListener { openNewEntryDialog(defaultOrder = 100) }
-
-        searchInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                searchQuery = s?.toString()?.trim().orEmpty()
-                applyFilterAndRender()
-            }
-
-            override fun afterTextChanged(s: Editable?) {}
-        })
     }
 
     fun ensureLoaded() {
@@ -125,6 +125,11 @@ class LorebookTabController(
             setLoading(true)
             try {
                 val list = api.listLorebooks()
+                globalLorebooks = try {
+                    api.getGlobalLorebooks()
+                } catch (_: Exception) {
+                    globalLorebooks
+                }
                 books = list
                 hasLoadedOnce = true
                 if (list.isEmpty()) {
@@ -133,7 +138,7 @@ class LorebookTabController(
                     btnSelect.text = "Chưa có sổ tay"
                     btnSelect.contentDescription = "Chọn sổ tay: Chưa có sổ tay"
                     btnFilter.text = "Lọc: ${filterMode.label} (0 / 0)"
-                    btnAddEntry.isEnabled = false
+                    btnAddEntry.visibility = View.GONE
                     adapter.submitList(emptyList())
                     emptyState.text = "Chưa có sổ tay nào. Hãy tạo mới hoặc nhập từ Tùy chọn khác."
                     emptyState.visibility = View.VISIBLE
@@ -157,11 +162,7 @@ class LorebookTabController(
             try {
                 val doc = api.getLorebook(fileId)
                 currentDoc = doc
-                val summary = books.find { it.fileId == fileId }
-                val label = summary?.name ?: fileId
-                btnSelect.text = "$label (${doc.entries.size})"
-                btnSelect.contentDescription = "Chọn sổ tay: $label, ${doc.entries.size} quy tắc"
-                btnAddEntry.isEnabled = true
+                updateBookHeaderCount()
                 applyFilterAndRender()
             } catch (e: Exception) {
                 Toast.makeText(context, "Không thể mở sổ tay: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -177,29 +178,24 @@ class LorebookTabController(
             lastFilteredEntries = emptyList()
             adapter.submitList(emptyList())
             btnFilter.text = "Lọc: ${filterMode.label} (0 / 0)"
+            btnAddEntry.visibility = View.GONE
             return
         }
-        val q = searchQuery.lowercase()
         val filtered = doc.entries.filter { entry ->
-            val modeOk = when (filterMode) {
+            when (filterMode) {
                 FilterMode.ALL -> true
                 FilterMode.ENABLED -> !entry.disabled
                 FilterMode.DISABLED -> entry.disabled
                 FilterMode.CONSTANT -> entry.constant
             }
-            if (!modeOk) return@filter false
-            if (q.isEmpty()) return@filter true
-            entry.comment.lowercase().contains(q) ||
-                entry.keys.any { it.lowercase().contains(q) } ||
-                entry.secondaryKeys.any { it.lowercase().contains(q) } ||
-                entry.content.lowercase().contains(q)
         }
         lastFilteredEntries = filtered
         btnFilter.text = "Lọc: ${filterMode.label} (${filtered.size} / ${doc.entries.size})"
+        btnAddEntry.visibility = if (doc.entries.isEmpty()) View.VISIBLE else View.GONE
         adapter.submitList(filtered)
         if (filtered.isEmpty()) {
             emptyState.text = if (doc.entries.isEmpty()) {
-                "Chưa có quy tắc nào trong sổ tay này."
+                "Sổ tay này chưa có quy tắc nào."
             } else {
                 "Không có quy tắc nào khớp với bộ lọc này."
             }
@@ -217,7 +213,13 @@ class LorebookTabController(
         showSearchableListDialog(
             context = context,
             title = "Chọn Sổ tay Thế giới (${books.size})",
-            items = books.map { it.name },
+            items = books.map { item ->
+                if (item.fileId in globalLorebooks || item.name in globalLorebooks) {
+                    "${item.name} [Toàn cầu]"
+                } else {
+                    item.name
+                }
+            },
             onPicked = { index ->
                 val picked = books.getOrNull(index) ?: return@showSearchableListDialog
                 loadBookDetail(picked.fileId)
@@ -238,20 +240,46 @@ class LorebookTabController(
             .show()
     }
 
+    private fun isBookGlobal(bookId: String): Boolean {
+        return bookId in globalLorebooks
+    }
+
+    private fun toggleCurrentBookGlobal() {
+        val doc = currentDoc ?: return
+        val nextGlobal = !isBookGlobal(doc.name)
+        scope.launch {
+            setLoading(true)
+            try {
+                globalLorebooks = api.setGlobalLorebook(doc.name, nextGlobal)
+                updateBookHeaderCount()
+                onLorebooksMutated()
+                Toast.makeText(
+                    context,
+                    if (nextGlobal) "Đã bật áp dụng toàn cầu cho \"${doc.name}\"." else "Đã bỏ áp dụng toàn cầu cho \"${doc.name}\".",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Lỗi cập nhật toàn cầu: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                setLoading(false)
+            }
+        }
+    }
+
     private fun showOptionsMenu() {
-        val hasDoc = currentDoc != null
+        val doc = currentDoc
         val options = mutableListOf(
             "Tạo mới sổ tay",
             "Nhập từ tệp JSON",
-            "Nhập JSON (dán văn bản)",
-            "Làm mới danh sách"
+            "Nhập JSON (dán văn bản)"
         )
-        if (hasDoc) {
+        if (doc != null) {
             options.add("Đổi tên")
             options.add("Nhân bản")
             if (books.size > 1) {
                 options.add("Gộp từ sổ tay khác")
             }
+            options.add(if (isBookGlobal(doc.name)) "Bỏ áp dụng toàn cầu" else "Áp dụng toàn cầu")
             options.add("Xuất tệp JSON")
             options.add("Sao chép JSON")
             if (lastFilteredEntries.isNotEmpty()) {
@@ -266,16 +294,16 @@ class LorebookTabController(
                     "Tạo mới sổ tay" -> promptBookName("Tạo mới sổ tay", "") { createBook(it) }
                     "Nhập từ tệp JSON" -> onRequestImportFile()
                     "Nhập JSON (dán văn bản)" -> showPasteJsonDialog()
-                    "Làm mới danh sách" -> reloadBooks()
-                    "Đổi tên" -> currentDoc?.let { doc ->
-                        promptBookName("Đổi tên sổ tay", doc.name) { newName -> renameBook(doc, newName) }
+                    "Đổi tên" -> doc?.let { d ->
+                        promptBookName("Đổi tên sổ tay", d.name) { newName -> renameBook(d, newName) }
                     }
-                    "Nhân bản" -> currentDoc?.let { doc ->
-                        promptBookName("Nhân bản sổ tay", "${doc.name} (Bản sao)") { newName -> duplicateBook(doc, newName) }
+                    "Nhân bản" -> doc?.let { d ->
+                        promptBookName("Nhân bản sổ tay", "${d.name} (Bản sao)") { newName -> duplicateBook(d, newName) }
                     }
                     "Gộp từ sổ tay khác" -> openMergeDialog()
-                    "Xuất tệp JSON" -> exportCurrentBook()
-                    "Sao chép JSON" -> currentDoc?.let { copyToClipboard(it.name, it.rawJson.toString(2)) }
+                    "Áp dụng toàn cầu", "Bỏ áp dụng toàn cầu" -> toggleCurrentBookGlobal()
+                    "Xuất tệp JSON" -> promptExportCurrentBook()
+                    "Sao chép JSON" -> doc?.let { copyToClipboard(it.name, it.rawJson.toString(2)) }
                     "Xóa nhiều quy tắc" -> openBulkDeleteDialog()
                     "Xóa sổ tay" -> confirmDeleteBook()
                 }
@@ -287,13 +315,11 @@ class LorebookTabController(
     private fun showEntryContextMenu(entry: LorebookEntry) {
         val doc = currentDoc ?: return
         val title = entry.comment.ifBlank { entry.keys.firstOrNull() ?: "Không có tiêu đề" }
-        val constantLabel = if (entry.constant) "Tắt Hằng số" else "Bật Hằng số"
         val actions = arrayOf(
-            "Tạo mới quy tắc bên dưới",
+            "Tạo mới quy tắc",
             "Nhân bản quy tắc",
-            constantLabel,
             "Sao chép nội dung",
-            "Xóa quy tắc"
+            "Xóa"
         )
         AlertDialog.Builder(context)
             .setTitle("Tùy chọn cho $title")
@@ -301,9 +327,8 @@ class LorebookTabController(
                 when (which) {
                     0 -> openNewEntryDialog(defaultOrder = entry.order)
                     1 -> duplicateEntry(doc, entry)
-                    2 -> toggleEntryConstant(entry)
-                    3 -> copyToClipboard(title, entry.content)
-                    4 -> persistEntryChange(doc, entry, delete = true)
+                    2 -> copyToClipboard(title, entry.content)
+                    3 -> persistEntryChange(doc, entry, delete = true)
                 }
             }
             .setNegativeButton("Đóng", null)
@@ -516,8 +541,13 @@ class LorebookTabController(
         scope.launch {
             setLoading(true)
             try {
+                val wasGlobal = isBookGlobal(doc.name)
                 api.saveLorebook(newName, doc.rawJson)
                 api.deleteLorebook(doc.name)
+                if (wasGlobal) {
+                    api.setGlobalLorebook(doc.name, false)
+                    globalLorebooks = api.setGlobalLorebook(newName, true)
+                }
                 onLorebooksMutated()
                 Toast.makeText(context, "Đã đổi tên thành $newName.", Toast.LENGTH_SHORT).show()
                 reloadBooks(preferredFileId = newName)
@@ -554,6 +584,9 @@ class LorebookTabController(
                 scope.launch {
                     setLoading(true)
                     try {
+                        if (isBookGlobal(doc.name)) {
+                            globalLorebooks = api.setGlobalLorebook(doc.name, false)
+                        }
                         api.deleteLorebook(doc.name)
                         currentDoc = null
                         onLorebooksMutated()
@@ -586,8 +619,34 @@ class LorebookTabController(
         }
     }
 
-    private fun exportCurrentBook() {
+    private fun promptExportCurrentBook() {
         val doc = currentDoc ?: return
+        val defaultName = doc.name.replace(Regex("[^a-zA-Z0-9._\\-\\p{L} ]"), "_").ifBlank { "lorebook" }
+        val pad = (16 * context.resources.displayMetrics.density).toInt()
+        val input = EditText(context).apply {
+            setText(defaultName)
+            hint = "Nhập tên tệp (không cần .json)"
+            isSingleLine = true
+        }
+        val holder = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(context)
+            .setTitle("Xuất Sổ tay Thế giới (JSON)")
+            .setView(holder)
+            .setPositiveButton("Xuất") { _, _ ->
+                val chosen = input.text.toString().trim().removeSuffix(".json")
+                    .replace(Regex("[^a-zA-Z0-9._\\-\\p{L} ]"), "_")
+                    .ifBlank { defaultName }
+                exportCurrentBook(doc, chosen)
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun exportCurrentBook(doc: LorebookDocument, fileBaseName: String) {
         scope.launch {
             try {
                 val file = withContext(Dispatchers.IO) {
@@ -596,8 +655,7 @@ class LorebookTabController(
                         "SillyTavern"
                     )
                     if (!dir.exists()) dir.mkdirs()
-                    val safeName = doc.name.replace(Regex("[^a-zA-Z0-9._\\-\\p{L} ]"), "_").ifBlank { "lorebook" }
-                    val out = File(dir, "$safeName.json")
+                    val out = File(dir, "$fileBaseName.json")
                     FileOutputStream(out).use { fos ->
                         fos.write(doc.rawJson.toString(2).toByteArray(Charsets.UTF_8))
                     }
@@ -669,7 +727,7 @@ class LorebookTabController(
                     else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 }
                 if (multiLine) {
-                    minLines = 4
+                    minLines = 5
                 }
             }
             container.addView(tv)
@@ -677,21 +735,28 @@ class LorebookTabController(
             return et
         }
 
+        fun addSpinner(label: String, options: List<String>, selectedIndex: Int): Spinner {
+            val tv = TextView(context).apply {
+                text = label
+                textSize = 13f
+            }
+            val sp = Spinner(context).apply {
+                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, options)
+                setSelection(selectedIndex.coerceIn(0, options.lastIndex))
+            }
+            container.addView(tv)
+            container.addView(sp)
+            return sp
+        }
+
         val inputComment = addField("Tiêu đề (Bình luận)", entry.comment)
         val inputKeys = addField("Từ khóa chính (phân cách bằng dấu phẩy)", entry.keys.joinToString(", "))
         val inputSecondary = addField("Từ khóa phụ (phân cách bằng dấu phẩy)", entry.secondaryKeys.joinToString(", "))
         val inputContent = addField("Nội dung", entry.content, multiLine = true)
 
-        val posLabel = TextView(context).apply {
-            text = "Vị trí chèn"
-            textSize = 13f
-        }
-        val posSpinner = Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, positionLabels)
-            setSelection(entry.position.coerceIn(0, positionLabels.lastIndex))
-        }
-        container.addView(posLabel)
-        container.addView(posSpinner)
+        val posSpinner = addSpinner("Vị trí chèn", positionLabels, entry.position)
+        val logicSpinner = addSpinner("Logic chọn lọc (Selective Logic)", selectiveLogicLabels, entry.selectiveLogic)
+        val roleSpinner = addSpinner("Vai trò chèn (Role)", roleLabels, entry.role)
 
         val checkEnabled = CheckBox(context).apply {
             text = "Đã bật"
@@ -709,14 +774,32 @@ class LorebookTabController(
             text = "Dùng Regex"
             isChecked = entry.useRegex
         }
+        val checkExcludeRec = CheckBox(context).apply {
+            text = "Loại trừ đệ quy (Exclude Recursion)"
+            isChecked = entry.excludeRecursion
+        }
+        val checkPreventRec = CheckBox(context).apply {
+            text = "Chặn đệ quy (Prevent Recursion)"
+            isChecked = entry.preventRecursion
+        }
+        val checkDelayRec = CheckBox(context).apply {
+            text = "Trì hoãn đệ quy (Delay Until Recursion)"
+            isChecked = entry.delayUntilRecursion
+        }
         container.addView(checkEnabled)
         container.addView(checkConstant)
         container.addView(checkSelective)
         container.addView(checkRegex)
+        container.addView(checkExcludeRec)
+        container.addView(checkPreventRec)
+        container.addView(checkDelayRec)
 
         val inputOrder = addField("Thứ tự chèn (Order)", entry.order.toString(), numeric = true)
         val inputDepth = addField("Độ sâu (Depth)", entry.depth.toString(), numeric = true)
         val inputProb = addField("Xác suất (%)", entry.probability.toString(), numeric = true)
+        val inputSticky = addField("Sticky (Duy trì số lượt)", entry.sticky.toString(), numeric = true)
+        val inputCooldown = addField("Cooldown (Hồi chiêu số lượt)", entry.cooldown.toString(), numeric = true)
+        val inputDelay = addField("Delay (Trễ số lượt)", entry.delay.toString(), numeric = true)
 
         val scroll = ScrollView(context).apply { addView(container) }
         val builder = AlertDialog.Builder(context)
@@ -733,9 +816,17 @@ class LorebookTabController(
                     selective = checkSelective.isChecked,
                     useRegex = checkRegex.isChecked,
                     position = posSpinner.selectedItemPosition,
+                    selectiveLogic = logicSpinner.selectedItemPosition,
+                    role = roleSpinner.selectedItemPosition,
+                    excludeRecursion = checkExcludeRec.isChecked,
+                    preventRecursion = checkPreventRec.isChecked,
+                    delayUntilRecursion = checkDelayRec.isChecked,
                     order = inputOrder.text.toString().toIntOrNull() ?: entry.order,
                     depth = inputDepth.text.toString().toIntOrNull() ?: entry.depth,
-                    probability = (inputProb.text.toString().toIntOrNull() ?: entry.probability).coerceIn(0, 100)
+                    probability = (inputProb.text.toString().toIntOrNull() ?: entry.probability).coerceIn(0, 100),
+                    sticky = (inputSticky.text.toString().toIntOrNull() ?: entry.sticky).coerceAtLeast(0),
+                    cooldown = (inputCooldown.text.toString().toIntOrNull() ?: entry.cooldown).coerceAtLeast(0),
+                    delay = (inputDelay.text.toString().toIntOrNull() ?: entry.delay).coerceAtLeast(0)
                 )
                 persistEntryChange(doc, updated, delete = false)
             }
@@ -789,9 +880,10 @@ class LorebookTabController(
     private fun updateBookHeaderCount() {
         val doc = currentDoc ?: return
         val summary = books.find { it.fileId == doc.name }
-        val label = summary?.name ?: doc.name
-        btnSelect.text = "$label (${doc.entries.size})"
-        btnSelect.contentDescription = "Chọn sổ tay: $label, ${doc.entries.size} quy tắc"
+        val baseName = summary?.name ?: doc.name
+        val globalSuffix = if (isBookGlobal(doc.name)) " [Toàn cầu]" else ""
+        btnSelect.text = "$baseName$globalSuffix (${doc.entries.size})"
+        btnSelect.contentDescription = "Chọn sổ tay: $baseName$globalSuffix, ${doc.entries.size} quy tắc"
     }
 
     private fun copyToClipboard(label: String, text: String) {
@@ -809,71 +901,64 @@ class LorebookTabController(
         private val onOpenActions: (LorebookEntry) -> Unit,
         private val onToggleEnabled: (LorebookEntry, Boolean) -> Unit,
         private val onToggleConstant: (LorebookEntry) -> Unit
-    ) : ListAdapter<LorebookEntry, LorebookEntryAdapter.VH>(DIFF) {
+    ) : ListAdapter<LorebookEntry, LorebookEntryAdapter.Holder>(DIFF) {
 
-        class VH(view: View) : RecyclerView.ViewHolder(view) {
-            val title: TextView = view.findViewById(R.id.lore_entry_title)
-            val meta: TextView = view.findViewById(R.id.lore_entry_meta)
+        class Holder(view: View) : RecyclerView.ViewHolder(view) {
             val toggle: MaterialSwitch = view.findViewById(R.id.lore_entry_switch)
-            val btnConstant: Button = view.findViewById(R.id.btn_lore_entry_constant)
+            val title: TextView = view.findViewById(R.id.lore_entry_title)
+            val content: TextView = view.findViewById(R.id.lore_entry_content)
+            val constantBtn: Button = view.findViewById(R.id.btn_lore_entry_constant)
             var boundEntry: LorebookEntry? = null
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val view = LayoutInflater.from(parent.context)
                 .inflate(R.layout.item_lorebook_entry, parent, false)
-            val holder = VH(view)
+            val holder = Holder(view)
             ViewCompat.setAccessibilityHeading(holder.title, true)
             ViewCompat.addAccessibilityAction(holder.title, "Tùy chọn quy tắc") { _, _ ->
-                holder.boundEntry?.let(onOpenActions)
+                holder.boundEntry?.let { onOpenActions(it) }
                 true
             }
             return holder
         }
 
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val entry = getItem(position)
-            val displayTitle = entry.comment.ifBlank {
-                entry.keys.firstOrNull() ?: "Không có tiêu đề"
-            }
-            val keysPreview = if (entry.keys.isEmpty()) "Không có từ khóa" else entry.keys.take(4).joinToString(", ")
-            val contentPreview = entry.content.trim().replace("\n", " ").take(90)
-            val metaText = if (contentPreview.isNotBlank()) {
-                "Thứ tự ${entry.order} · $keysPreview\n$contentPreview"
-            } else {
-                "Thứ tự ${entry.order} · $keysPreview"
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val item = getItem(position)
+            holder.boundEntry = item
+            val ctx = holder.itemView.context
+            val titleText = item.comment.ifBlank { item.keys.firstOrNull() ?: "Không có tiêu đề" }
+            val enabled = !item.disabled
+
+            holder.toggle.setOnCheckedChangeListener(null)
+            holder.toggle.isChecked = enabled
+            holder.toggle.contentDescription = if (enabled) "Đã chọn" else "Chưa chọn"
+            holder.toggle.setOnCheckedChangeListener { _, isChecked ->
+                onToggleEnabled(item, isChecked)
             }
 
-            holder.boundEntry = entry
-            holder.title.text = displayTitle
-            holder.title.contentDescription = "$displayTitle. Chạm để chỉnh sửa, nhấn giữ để mở tùy chọn."
-            holder.title.setOnClickListener { onEdit(entry) }
+            holder.title.text = titleText
+            holder.title.setTextColor(
+                ctx.getColor(if (enabled) R.color.cs_text_primary else R.color.cs_text_secondary)
+            )
+            holder.title.contentDescription = titleText
+            holder.title.setOnClickListener { onEdit(item) }
             holder.title.setOnLongClickListener {
-                onOpenActions(entry)
+                onOpenActions(item)
                 true
             }
 
-            holder.meta.text = metaText
-
-            holder.toggle.setOnCheckedChangeListener(null)
-            holder.toggle.isChecked = !entry.disabled
-            holder.toggle.contentDescription = "Bật quy tắc $displayTitle"
-            holder.toggle.setOnCheckedChangeListener { _, isChecked ->
-                onToggleEnabled(entry, isChecked)
-            }
-
-            holder.btnConstant.text = if (entry.constant) "Hằng số: BẬT" else "Hằng số: TẮT"
-            holder.btnConstant.contentDescription = if (entry.constant) {
-                "Hằng số đang bật cho $displayTitle"
-            } else {
-                "Hằng số đang tắt cho $displayTitle"
-            }
-            holder.btnConstant.setTextColor(
-                holder.itemView.context.getColor(
-                    if (entry.constant) R.color.warning else R.color.cs_text_secondary
-                )
+            holder.content.text = item.content.ifBlank { "(Trống)" }
+            holder.content.setTextColor(
+                ctx.getColor(if (item.content.isNotBlank()) R.color.cs_text_primary else R.color.cs_text_secondary)
             )
-            holder.btnConstant.setOnClickListener { onToggleConstant(entry) }
+
+            holder.constantBtn.text = if (item.constant) "Hằng số: BẬT" else "Hằng số: TẮT"
+            holder.constantBtn.setTextColor(
+                ctx.getColor(if (item.constant) R.color.cs_accent_sky else R.color.cs_text_secondary)
+            )
+            holder.constantBtn.contentDescription = if (item.constant) "Hằng số: BẬT" else "Hằng số: TẮT"
+            holder.constantBtn.setOnClickListener { onToggleConstant(item) }
         }
 
         companion object {
@@ -883,18 +968,7 @@ class LorebookTabController(
                 }
 
                 override fun areContentsTheSame(oldItem: LorebookEntry, newItem: LorebookEntry): Boolean {
-                    return oldItem.comment == newItem.comment &&
-                        oldItem.keys == newItem.keys &&
-                        oldItem.secondaryKeys == newItem.secondaryKeys &&
-                        oldItem.content == newItem.content &&
-                        oldItem.constant == newItem.constant &&
-                        oldItem.disabled == newItem.disabled &&
-                        oldItem.selective == newItem.selective &&
-                        oldItem.useRegex == newItem.useRegex &&
-                        oldItem.order == newItem.order &&
-                        oldItem.position == newItem.position &&
-                        oldItem.depth == newItem.depth &&
-                        oldItem.probability == newItem.probability
+                    return oldItem == newItem
                 }
             }
         }

@@ -35,7 +35,7 @@
     if (advanced && logitBlock) {
         const logitGroup = el('details', undefined, 'st-ps-group');
         logitGroup.id = 'st-ps-logit-bias';
-        logitGroup.append(el('summary', 'Logit Bias'));
+        const logitSummary = el('summary', 'Logit Bias'); logitSummary.setAttribute('role', 'heading'); logitSummary.setAttribute('aria-level', '3'); logitGroup.append(logitSummary);
         advanced.append(logitGroup);
         logitGroup.append(logitBlock);
         const biasActions = {
@@ -64,7 +64,7 @@
     if (advanced) {
         const jsonGroup = el('details', undefined, 'st-ps-group');
         jsonGroup.id = 'st-ps-extensions';
-        jsonGroup.append(el('summary', 'Extensions JSON'));
+        const jsonSummary = el('summary', 'Extensions JSON'); jsonSummary.setAttribute('role', 'heading'); jsonSummary.setAttribute('aria-level', '3'); jsonGroup.append(jsonSummary);
         const edit = btn('Chỉnh sửa JSON', async () => {
             edit.disabled = true;
             try {
