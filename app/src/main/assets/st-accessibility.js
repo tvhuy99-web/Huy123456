@@ -151,6 +151,7 @@
     '.character_select', '.group_select', '.bogus_folder_select', '.select_chat_block',
     '.tag_remove',
     '.renameChatButton', '.deleteChatButton', '.mes_edit_done', '.mes_edit_cancel',
+    '#extensionsMenu .list-group-item', '#options a',
     '[tabindex][onclick]'
   ].join(',');
 
