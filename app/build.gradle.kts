@@ -11,8 +11,9 @@ android {
         applicationId = "com.jiuguan.sillytavern.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11914
-        versionName = "1.19.0-preview.14"
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = if (ciRunNumber != null) 12000 + ciRunNumber else 11915
+        versionName = if (ciRunNumber != null) "1.19.0-preview.14.$ciRunNumber" else "1.19.0-preview.15"
 
         ndk {
             // ARM64 covers 99%+ of modern Android phones

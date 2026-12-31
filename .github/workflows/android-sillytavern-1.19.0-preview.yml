@@ -136,8 +136,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          EXPECTED_CODE="$((12000 + GITHUB_RUN_NUMBER))"
+          EXPECTED_VER="1.19.0-preview.14.${GITHUB_RUN_NUMBER}-debug"
+          TAG="v1.19.0-preview.14.${GITHUB_RUN_NUMBER}"
           SRC="app/build/outputs/apk/debug/app-debug.apk"
-          DEST="SillyTavern-1.19.0-preview.14-debug.apk"
+          DEST="SillyTavern-${EXPECTED_VER}.apk"
           test -s "$SRC"
           cp "$SRC" "$DEST"
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$DEST" | tee "$RUNNER_TEMP/apksigner-verification.txt"
@@ -148,44 +151,39 @@ jobs:
           fi
           BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$DEST")"
           printf '%s\n' "$BADGING" | grep -E '^package:|^sdkVersion:'
-          if [[ "$BADGING" != *"package: name='com.jiuguan.sillytavern.android.preview' versionCode='11914'"* ]]; then
+          if [[ "$BADGING" != *"package: name='com.jiuguan.sillytavern.android.preview' versionCode='${EXPECTED_CODE}'"* ]]; then
             echo "Unexpected package ID or versionCode. Refusing to publish."; exit 1
           fi
-          if [[ "$BADGING" != *"versionName='1.19.0-preview.14-debug'"* ]]; then
+          if [[ "$BADGING" != *"versionName='${EXPECTED_VER}'"* ]]; then
             echo "Wrong preview version. Refusing to publish."; exit 1
           fi
-          # Confirm that the final APK actually contains the new UI scripts.
           unzip -Z1 "$DEST" > "$RUNNER_TEMP/apk-entries.txt"
-          for ASSET in st-character-studio.js st-lorebook-studio.js st-extension-studio.js st-accessibility.js st-background-generation.js; do
+          for ASSET in st-character-studio.js st-lorebook-studio.js st-extension-studio.js st-accessibility.js st-background-generation.js st-api-studio.js st-api-studio.css; do
             grep -Fxq "assets/$ASSET" "$RUNNER_TEMP/apk-entries.txt" || {
               echo "Missing UI asset: $ASSET"; exit 1;
             }
           done
           sha256sum "$DEST" | tee "$DEST.sha256"
-          cat > BUILD-INFO.txt <<'INFO'
-          SillyTavern 1.19.0 Android preview.14 (update for preview.13, preview.12 and preview.11)
-          SillyTavern source: official tag 1.19.0
+          cat > BUILD-INFO.txt <<INFO
+          SillyTavern 1.19.0 Android ${TAG}
+          Commit: ${GITHUB_SHA::7}
           Android application ID: com.jiuguan.sillytavern.android.preview
-          Version code: 11914 (replaces older preview.13 code 11913)
-          Version name: 1.19.0-preview.14-debug
+          Version code: ${EXPECTED_CODE}
+          Version name: ${EXPECTED_VER}
           Local server: http://127.0.0.1:8001
           Signing: stable Huy123456 debug cert SHA256 ab791c992c301be6837fd7946fe6ac403d1b670034a1f1a7883bde6204921699
-          In-place upgrade preserves the existing preview application's data if Android accepts the same certificate.
-          The base package com.jiuguan.sillytavern.android is a different application; this APK updates the .preview package, not the base.
-          Never uninstall or clear data of preview.11 before updating.
-          UI scripts: character, lorebook, extensions, TalkBack and background generation checked in final APK.
-          Background generation is best-effort: Android may suspend/kill the WebView under resource pressure.
-          Native libraries: Termux libffi.so and DT_NEEDED closure verified before Gradle build.
-          Caveat: Android native tokenizer stubs may reduce token-count accuracy.
+          In-place upgrade preserves existing app data.
           INFO
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "RELEASE_APK=${DEST}" >> "$GITHUB_ENV"
 
-      - name: Upload preview.14 APK that updates preview.13
+      - name: Upload preview APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SillyTavern-1.19.0-preview.14-update
+          name: SillyTavern-1.19.0-preview.14-${{ github.run_number }}-update
           path: |
-            SillyTavern-1.19.0-preview.14-debug.apk
-            SillyTavern-1.19.0-preview.14-debug.apk.sha256
+            ${{ env.RELEASE_APK }}
+            ${{ env.RELEASE_APK }}.sha256
             BUILD-INFO.txt
             debug-console-preview.png
             debug-prompts-preview.png
@@ -200,14 +198,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="v1.19.0-preview.14"
-          APK="SillyTavern-1.19.0-preview.14-debug.apk"
+          TAG="${RELEASE_TAG}"
+          APK="${RELEASE_APK}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$APK.sha256" BUILD-INFO.txt --clobber
             gh release edit "$TAG" --latest --notes-file BUILD-INFO.txt
           else
             gh release create "$TAG" "$APK" "$APK.sha256" BUILD-INFO.txt \
-              --title "SillyTavern 1.19.0 Preview 14" \
+              --title "SillyTavern ${TAG}" \
               --notes-file BUILD-INFO.txt \
               --latest
           fi
