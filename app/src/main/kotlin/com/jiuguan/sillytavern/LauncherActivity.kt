@@ -366,21 +366,22 @@ class LauncherActivity : AppCompatActivity() {
             btnCheckUpdate.text = "Cập nhật"
             result.onSuccess { info ->
                 val current = AppUpdater.currentVersionName(applicationContext)
+                val updatedNote = if (info.apkUpdatedAtDisplay.isNotBlank()) " (cập nhật ${info.apkUpdatedAtDisplay})" else ""
                 if (!info.isNewer) {
                     subtitleText.text = "Bạn đang dùng phiên bản mới nhất ($current)."
                     AlertDialog.Builder(this@LauncherActivity)
                         .setTitle("Đã là bản mới nhất")
-                        .setMessage("Phiên bản hiện tại: $current\nBản phát hành mới nhất: ${info.tagName}")
+                        .setMessage("Phiên bản hiện tại: $current\nBản phát hành mới nhất: ${info.tagName}$updatedNote")
                         .setPositiveButton("Tải lại & cài") { _, _ -> startDownloadAndInstall(info) }
                         .setNegativeButton("Đóng", null)
                         .show()
                 } else {
                     val sizeMb = if (info.apkSizeBytes > 0L) String.format("%.1f MB", info.apkSizeBytes / 1048576.0) else "không rõ dung lượng"
                     val notes = if (info.releaseNotes.isNotBlank()) "\n\nThay đổi:\n${info.releaseNotes.take(800)}" else ""
-                    subtitleText.text = "Đã có phiên bản mới: ${info.tagName}"
+                    subtitleText.text = "Đã có bản cập nhật mới: ${info.tagName}$updatedNote"
                     AlertDialog.Builder(this@LauncherActivity)
-                        .setTitle("Có phiên bản mới: ${info.tagName}")
-                        .setMessage("Hiện tại: $current\nMới nhất: ${info.tagName} ($sizeMb)$notes")
+                        .setTitle("Có bản cập nhật mới: ${info.tagName}")
+                        .setMessage("Hiện tại: $current\nMới nhất: ${info.tagName}$updatedNote ($sizeMb)$notes")
                         .setPositiveButton("Cập nhật ngay") { _, _ -> startDownloadAndInstall(info) }
                         .setNegativeButton("Để sau", null)
                         .show()

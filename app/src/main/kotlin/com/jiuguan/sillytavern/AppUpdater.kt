@@ -13,6 +13,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 data class AppReleaseInfo(
     val tagName: String,
@@ -21,6 +25,8 @@ data class AppReleaseInfo(
     val apkName: String,
     val apkUrl: String,
     val apkSizeBytes: Long,
+    val apkUpdatedAtMillis: Long,
+    val apkUpdatedAtDisplay: String,
     val isNewer: Boolean
 )
 
@@ -34,6 +40,40 @@ object AppUpdater {
             info.versionName ?: "0.0.0"
         } catch (_: Exception) {
             "0.0.0"
+        }
+    }
+
+    private fun installedLastUpdateTime(context: Context): Long {
+        return try {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun parseIsoUtcMillis(raw: String): Long {
+        val text = raw.trim()
+        if (text.isEmpty()) return 0L
+        val patterns = listOf("yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+        for (pattern in patterns) {
+            try {
+                val fmt = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val parsed = fmt.parse(text)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+            }
+        }
+        return 0L
+    }
+
+    private fun formatLocalTime(millis: Long): String {
+        if (millis <= 0L) return ""
+        return try {
+            SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(millis))
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -66,10 +106,12 @@ object AppUpdater {
             val tagName = json.optString("tag_name").trim()
             val title = json.optString("name").trim()
             val notes = json.optString("body").trim()
+            val publishedAt = json.optString("published_at").trim()
             val assets = json.optJSONArray("assets")
             var apkName = ""
             var apkUrl = ""
             var apkSize = 0L
+            var apkUpdatedAtRaw = ""
 
             if (assets != null) {
                 for (i in 0 until assets.length()) {
@@ -79,6 +121,7 @@ object AppUpdater {
                         apkName = name
                         apkUrl = asset.optString("browser_download_url")
                         apkSize = asset.optLong("size", 0L)
+                        apkUpdatedAtRaw = asset.optString("updated_at").trim()
                         break
                     }
                 }
@@ -91,8 +134,10 @@ object AppUpdater {
             }
 
             val current = currentVersionName(context)
+            val installedAt = installedLastUpdateTime(context)
+            val remoteUpdatedAt = parseIsoUtcMillis(apkUpdatedAtRaw.ifBlank { publishedAt })
             val remoteVersion = tagName.removePrefix("v").removePrefix("V").ifBlank { title }
-            val newer = isRemoteNewer(current, remoteVersion, apkName)
+            val newer = isRemoteNewer(current, remoteVersion, apkName, installedAt, remoteUpdatedAt)
 
             Result.success(
                 AppReleaseInfo(
@@ -102,6 +147,8 @@ object AppUpdater {
                     apkName = apkName,
                     apkUrl = apkUrl,
                     apkSizeBytes = apkSize,
+                    apkUpdatedAtMillis = remoteUpdatedAt,
+                    apkUpdatedAtDisplay = formatLocalTime(remoteUpdatedAt),
                     isNewer = newer
                 )
             )
@@ -124,10 +171,21 @@ object AppUpdater {
             .toList()
     }
 
-    private fun isRemoteNewer(currentRaw: String, remoteRaw: String, apkName: String): Boolean {
+    private fun isRemoteNewer(
+        currentRaw: String,
+        remoteRaw: String,
+        apkName: String,
+        installedLastUpdateTime: Long,
+        remoteUpdatedAtMillis: Long
+    ): Boolean {
         val currentNorm = normalizeVersion(currentRaw)
         val remoteNorm = normalizeVersion(remoteRaw)
-        if (currentNorm.equals(remoteNorm, ignoreCase = true)) return false
+        if (currentNorm.equals(remoteNorm, ignoreCase = true)) {
+            if (remoteUpdatedAtMillis > 0L && installedLastUpdateTime > 0L) {
+                return remoteUpdatedAtMillis > installedLastUpdateTime + 60_000L
+            }
+            return false
+        }
         val cParts = parseSegments(currentNorm)
         val rParts = parseSegments(remoteNorm)
         val maxLen = maxOf(cParts.size, rParts.size)

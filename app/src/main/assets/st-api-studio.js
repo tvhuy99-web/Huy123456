@@ -88,12 +88,19 @@
 
     let showReverseProxy = false;
     let rawNativeView = false;
+    let lastRawNativeView = null;
     let testingNow = false;
     let refreshTimer = null;
     let statusOverride = null;
 
     function getEl(id) {
         return document.getElementById(id);
+    }
+
+    function setHidden(el, shouldHide) {
+        if (el && el.hidden !== shouldHide) {
+            el.hidden = shouldHide;
+        }
     }
 
     function redactSecrets(text) {
@@ -126,25 +133,43 @@
         return true;
     }
 
+    function computeOptionsSignature(source, emptyLabel) {
+        const parts = [];
+        const hasEmpty = Array.from(source.options || []).some(o => o.value === '');
+        if (emptyLabel && !hasEmpty) {
+            parts.push('::' + emptyLabel + '::0');
+        }
+        Array.from(source.options || []).forEach(o => {
+            parts.push(o.value + '::' + (o.textContent || o.value || '').trim() + '::' + (o.disabled ? '1' : '0'));
+        });
+        return parts.join('\n');
+    }
+
     function syncSelectOptions(target, source, emptyLabel) {
         if (!target || !source) return;
         const currentVal = source.value;
-        const frag = document.createDocumentFragment();
-        if (emptyLabel && !Array.from(source.options).some(o => o.value === '')) {
-            const opt = document.createElement('option');
-            opt.value = '';
-            opt.textContent = emptyLabel;
-            frag.appendChild(opt);
+        const nextSig = computeOptionsSignature(source, emptyLabel);
+        if (target.dataset.stAsOptSig !== nextSig) {
+            const frag = document.createDocumentFragment();
+            if (emptyLabel && !Array.from(source.options || []).some(o => o.value === '')) {
+                const opt = document.createElement('option');
+                opt.value = '';
+                opt.textContent = emptyLabel;
+                frag.appendChild(opt);
+            }
+            Array.from(source.options || []).forEach(srcOpt => {
+                const opt = document.createElement('option');
+                opt.value = srcOpt.value;
+                opt.textContent = (srcOpt.textContent || srcOpt.value || '').trim();
+                opt.disabled = srcOpt.disabled;
+                frag.appendChild(opt);
+            });
+            target.replaceChildren(frag);
+            target.dataset.stAsOptSig = nextSig;
         }
-        Array.from(source.options || []).forEach(srcOpt => {
-            const opt = document.createElement('option');
-            opt.value = srcOpt.value;
-            opt.textContent = (srcOpt.textContent || srcOpt.value || '').trim();
-            opt.disabled = srcOpt.disabled;
-            frag.appendChild(opt);
-        });
-        target.replaceChildren(frag);
-        target.value = currentVal;
+        if (target.value !== currentVal) {
+            target.value = currentVal;
+        }
     }
 
     function getActiveMainApi() {
@@ -196,8 +221,24 @@
     function setStatus(kind, text, temporary = false) {
         if (!statusEl) return;
         statusOverride = temporary ? { kind, text } : null;
-        statusEl.dataset.kind = kind || '';
-        statusEl.textContent = redactSecrets(text || '');
+        const clean = redactSecrets(text || '');
+        if ((statusEl.dataset.kind || '') !== (kind || '')) {
+            statusEl.dataset.kind = kind || '';
+        }
+        if (statusEl.textContent !== clean) {
+            statusEl.textContent = clean;
+        }
+    }
+
+    function updateStatusOnly() {
+        if (statusOverride || !statusEl) return;
+        const conn = getConnectionState();
+        if ((statusEl.dataset.kind || '') !== (conn.kind || '')) {
+            statusEl.dataset.kind = conn.kind || '';
+        }
+        if (statusEl.textContent !== conn.text) {
+            statusEl.textContent = conn.text;
+        }
     }
 
     function buildBoundField(spec) {
@@ -311,20 +352,20 @@
             if (node) fieldsCardEl.appendChild(node);
         }
 
-        fieldsCardEl.hidden = fieldsCardEl.childElementCount === 0;
+        setHidden(fieldsCardEl, fieldsCardEl.childElementCount === 0);
     }
 
     function syncModelSelect() {
         const nativeModel = findActiveNativeModelSelect();
         if (!modelFieldWrap || !modelSelectEl) return;
         if (!nativeModel) {
-            modelFieldWrap.hidden = true;
+            setHidden(modelFieldWrap, true);
             return;
         }
-        modelFieldWrap.hidden = false;
+        setHidden(modelFieldWrap, false);
         syncSelectOptions(modelSelectEl, nativeModel);
         if (findModelBtn) {
-            findModelBtn.hidden = (nativeModel.options?.length || 0) < 2 && getActiveChatSource() !== 'custom';
+            setHidden(findModelBtn, (nativeModel.options?.length || 0) < 2 && getActiveChatSource() !== 'custom');
         }
     }
 
@@ -332,9 +373,9 @@
         if (!block) return;
         block.querySelectorAll('a[href^="http"], a.notes-link, a.topRightInset').forEach(a => {
             if (a.closest('#' + ROOT_ID)) return;
-            a.hidden = true;
-            a.setAttribute('aria-hidden', 'true');
-            a.tabIndex = -1;
+            if (!a.hidden) a.hidden = true;
+            if (a.getAttribute('aria-hidden') !== 'true') a.setAttribute('aria-hidden', 'true');
+            if (a.tabIndex !== -1) a.tabIndex = -1;
         });
     }
 
@@ -344,23 +385,25 @@
         const block = getEl('rm_api_block');
         if (!block || !rootEl) return;
 
-        hideNativeDocLinks(block);
-        block.classList.toggle('st-as-active', !rawNativeView);
-        if (rawToggleBar) rawToggleBar.hidden = !rawNativeView;
-        Array.from(rootEl.children).forEach(ch => {
-            if (ch !== rawToggleBar) ch.hidden = rawNativeView;
-        });
+        if (lastRawNativeView !== rawNativeView) {
+            lastRawNativeView = rawNativeView;
+            block.classList.toggle('st-as-active', !rawNativeView);
+            setHidden(rawToggleBar, !rawNativeView);
+            Array.from(rootEl.children).forEach(ch => {
+                if (ch !== rawToggleBar) setHidden(ch, rawNativeView);
+            });
+        }
         if (rawNativeView) return;
 
         const mainApi = getActiveMainApi();
         const sourceSelect = getEl('chat_completion_source');
         if (providerSelectEl && sourceSelect) {
             if (mainApi === 'openai') {
-                providerSelectEl.hidden = false;
+                setHidden(providerSelectEl, false);
                 syncSelectOptions(providerSelectEl, sourceSelect);
             } else {
                 const mainApiSelect = getEl('main_api');
-                providerSelectEl.hidden = false;
+                setHidden(providerSelectEl, false);
                 if (mainApiSelect) syncSelectOptions(providerSelectEl, mainApiSelect);
             }
         }
@@ -368,10 +411,10 @@
         const profileNative = getEl('connection_profiles');
         if (profileSelectEl) {
             if (profileNative && profileNative.options && profileNative.options.length > 0) {
-                profileSelectEl.hidden = false;
+                setHidden(profileSelectEl, false);
                 syncSelectOptions(profileSelectEl, profileNative, '-- Chọn cấu hình đã lưu --');
             } else {
-                profileSelectEl.hidden = true;
+                setHidden(profileSelectEl, true);
             }
         }
 
@@ -382,12 +425,7 @@
         }
 
         syncModelSelect();
-
-        if (!statusOverride && statusEl) {
-            const conn = getConnectionState();
-            statusEl.dataset.kind = conn.kind;
-            statusEl.textContent = conn.text;
-        }
+        updateStatusOnly();
     }
 
     function scheduleRefresh(forceRebuild = false) {
@@ -395,7 +433,7 @@
         refreshTimer = setTimeout(() => {
             refreshTimer = null;
             refreshAll(forceRebuild);
-        }, 100);
+        }, 120);
     }
 
     function readLatestToast() {
@@ -678,6 +716,7 @@
         }
 
         ensureChatCompletionDefault();
+        hideNativeDocLinks(block);
 
         rootEl = document.createElement('section');
         rootEl.id = ROOT_ID;
@@ -810,22 +849,23 @@
         rootEl.appendChild(footer);
 
         block.insertBefore(rootEl, block.firstChild);
-        block.classList.add('st-as-active');
 
         block.addEventListener('change', e => {
             if (e.target && e.target.closest('#' + ROOT_ID)) return;
             scheduleRefresh(false);
         }, true);
 
-        const statusObserver = new MutationObserver(() => scheduleRefresh(false));
-        const statusTarget = getEl('online_status_text') || getEl('online_status_indicator') || block;
-        statusObserver.observe(statusTarget, {
-            childList: true,
-            subtree: true,
-            characterData: true,
-            attributes: true,
-            attributeFilter: ['class', 'style'],
-        });
+        const statusTarget = getEl('online_status_text') || getEl('online_status_indicator');
+        if (statusTarget && statusTarget !== block && !statusTarget.contains(rootEl)) {
+            const statusObserver = new MutationObserver(() => updateStatusOnly());
+            statusObserver.observe(statusTarget, {
+                childList: true,
+                subtree: true,
+                characterData: true,
+                attributes: true,
+                attributeFilter: ['class'],
+            });
+        }
 
         refreshAll(true);
         return true;
