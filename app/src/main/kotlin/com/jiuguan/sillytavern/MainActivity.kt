@@ -362,9 +362,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setWebViewMode(mode: String) {
         activeWebViewMode = mode
-        if (webBridgeReady) {
-            callBridge("window.__stCardStudioBridge?.setMode(${JSONObject.quote(mode)});")
-        }
+        callBridge("window.__stCardStudioBridge?.setMode(${JSONObject.quote(mode)});")
     }
 
     private fun dispatchChatLaunchToBridge(launch: PendingChatLaunch) {
@@ -697,6 +695,7 @@ class MainActivity : AppCompatActivity() {
                 injectExtensionStudio(view)
                 injectApiStudio(view)
                 injectCardStudioBridge(view)
+                callBridge("window.__stCardStudioBridge?.setMode(${JSONObject.quote(activeWebViewMode)});")
             }
 
             override fun onReceivedError(

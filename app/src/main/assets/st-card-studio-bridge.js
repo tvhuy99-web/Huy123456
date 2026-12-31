@@ -68,7 +68,15 @@
             body.st-cs-mode-preset #sheld,
             body.st-cs-mode-api #sheld,
             body.st-cs-mode-persona #sheld,
-            body.st-cs-mode-extensions #sheld {
+            body.st-cs-mode-extensions #sheld,
+            body.st-cs-mode-preset #bg1,
+            body.st-cs-mode-api #bg1,
+            body.st-cs-mode-persona #bg1,
+            body.st-cs-mode-extensions #bg1,
+            body.st-cs-mode-preset #bg_custom,
+            body.st-cs-mode-api #bg_custom,
+            body.st-cs-mode-persona #bg_custom,
+            body.st-cs-mode-extensions #bg_custom {
                 display: none !important;
             }
             body.st-cs-mode-preset #top-settings-holder .drawer-toggle,
@@ -81,10 +89,16 @@
             body.st-cs-mode-extensions #top-settings-holder .drawer-icon {
                 display: none !important;
             }
-            body.st-cs-mode-preset .drawer-content.openDrawer,
-            body.st-cs-mode-api .drawer-content.openDrawer,
-            body.st-cs-mode-persona .drawer-content.openDrawer,
-            body.st-cs-mode-extensions .drawer-content.openDrawer {
+            body.st-cs-mode-preset #top-settings-holder .drawer-content,
+            body.st-cs-mode-api #top-settings-holder .drawer-content,
+            body.st-cs-mode-persona #top-settings-holder .drawer-content,
+            body.st-cs-mode-extensions #top-settings-holder .drawer-content {
+                display: none !important;
+            }
+            body.st-cs-mode-preset #top-settings-holder #left-nav-panel.drawer-content,
+            body.st-cs-mode-api #top-settings-holder #rm_api_block.drawer-content,
+            body.st-cs-mode-persona #top-settings-holder #PersonaManagement.drawer-content,
+            body.st-cs-mode-extensions #top-settings-holder #rm_extensions_block.drawer-content {
                 display: flex !important;
                 flex-direction: column !important;
                 position: fixed !important;
@@ -93,12 +107,17 @@
                 left: 0 !important;
                 right: 0 !important;
                 bottom: 0 !important;
-                width: 100% !important;
-                max-width: 100% !important;
+                width: 100vw !important;
+                max-width: 100vw !important;
                 height: 100dvh !important;
                 max-height: 100dvh !important;
+                margin: 0 !important;
+                transform: none !important;
+                opacity: 1 !important;
+                visibility: visible !important;
                 overflow-y: auto !important;
-                z-index: 2000 !important;
+                background: #020617 !important;
+                z-index: 2500 !important;
             }
         `;
         document.head.appendChild(style);
@@ -177,22 +196,32 @@
             const trigger = toggle || icon;
             if (trigger) {
                 try { trigger.click(); } catch (_) {}
-                if (window.jQuery) {
+                if (!content.classList.contains('openDrawer') && window.jQuery) {
                     try { window.jQuery(trigger).trigger('click'); } catch (_) {}
                 }
             }
         }
 
-        if (!content.classList.contains('openDrawer')) {
-            content.classList.remove('closedDrawer');
-            content.classList.add('openDrawer');
-            content.removeAttribute('inert');
-            if (icon) {
-                icon.classList.remove('closedIcon');
-                icon.classList.add('openIcon');
+        content.classList.remove('closedDrawer');
+        content.classList.add('openDrawer');
+        content.removeAttribute('inert');
+        content.style.display = '';
+        if (icon) {
+            icon.classList.remove('closedIcon');
+            icon.classList.add('openIcon');
+        }
+
+        if (mode === 'preset') {
+            const mainApi = document.getElementById('main_api');
+            const onlineInd = document.getElementById('online_status_indicator');
+            const connected = Boolean(onlineInd?.classList.contains('online'));
+            if (mainApi && mainApi.value === 'textgenerationwebui' && !connected) {
+                mainApi.value = 'openai';
+                mainApi.dispatchEvent(new Event('change', { bubbles: true }));
+                if (window.jQuery) {
+                    try { window.jQuery(mainApi).trigger('change'); } catch (_) {}
+                }
             }
-        } else {
-            content.removeAttribute('inert');
         }
 
         if (attempt < 6) {
@@ -825,6 +854,7 @@
     };
 
     ensureStyle();
+    window.STCardStudioHost?.onWebViewReady();
     attachEventListeners();
     watchFirstRunPersonaPopup();
 })();
