@@ -45,6 +45,11 @@ with sync_playwright() as p:
     assert page.locator('#st-db-log-list .st-db-log-row').count()<=5
     page.get_by_role('button',name='Sao chép log').click()
     page.wait_for_timeout(60)
+    err_only=page.evaluate('window.__clipboard')
+    assert 'entry-0' in err_only and 'entry-78' in err_only and 'entry-81' not in err_only
+    page.get_by_role('button',name='Tất cả',exact=True).click()
+    page.get_by_role('button',name='Sao chép log').click()
+    page.wait_for_timeout(60)
     full=page.evaluate('window.__clipboard')
     assert 'entry-0' in full and 'entry-81' in full and 'z'*3000 in full
     page.get_by_role('button',name='Xuất báo cáo lỗi').click()
