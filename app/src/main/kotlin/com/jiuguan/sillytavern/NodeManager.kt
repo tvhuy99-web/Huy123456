@@ -324,7 +324,7 @@ class NodeManager(private val context: Context) {
     }
 
     private fun ensureDefaultBundledExtensionsEnabled() {
-        val marker = File(stDataDir, ".bundled_ext_v1_enabled")
+        val marker = File(stDataDir, ".bundled_ext_v2_enabled")
         if (marker.exists()) return
         val settingsFile = File(stDataDir, "default-user/settings.json")
         if (!settingsFile.isFile) return
@@ -352,8 +352,16 @@ class NodeManager(private val context: Context) {
             }
             val ejs = extSettings.optJSONObject("ejs")
                 ?: org.json.JSONObject().also { extSettings.put("ejs", it) }
-            if (!ejs.has("enabled")) ejs.put("enabled", true)
+            ejs.put("enabled", true)
             if (!ejs.has("sandbox")) ejs.put("sandbox", true)
+            ejs.put("generate_enabled", true)
+            ejs.put("generate_loader_enabled", true)
+            ejs.put("render_loader_enabled", true)
+            ejs.put("code_blocks_enabled", true)
+            ejs.put("raw_message_evaluation_enabled", true)
+            ejs.put("filter_message_enabled", true)
+            ejs.put("world_active_enabled", true)
+            ejs.put("preload_worldinfo_enabled", true)
             settingsFile.writeText(root.toString(4), Charsets.UTF_8)
             marker.writeText("1", Charsets.UTF_8)
         } catch (e: Exception) {

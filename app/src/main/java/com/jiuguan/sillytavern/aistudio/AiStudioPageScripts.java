@@ -3,9 +3,9 @@ package com.jiuguan.sillytavern.aistudio;
 final class AiStudioPageScripts {
     static final String INSTALL_JS = """
         (function() {
-          if (window.__STS_AI_TEXT_V2__?.version === 5) return "ready";
+          if (window.__STS_AI_TEXT_V2__?.version === 6) return "ready";
           const S = {
-            version: 5, submitted: false, clicked: false, lastSubmitAt: 0,
+            version: 6, submitted: false, clicked: false, lastSubmitAt: 0,
             walk() {
               const out=[], todo=[document.documentElement], seen=new Set();
               let shadows=0, frames=0;
@@ -302,7 +302,16 @@ final class AiStudioPageScripts {
               const selector='textarea,input[type="text"],[contenteditable="true"],[role="textbox"],.ProseMirror,[data-placeholder],button,[role="button"],input[type="submit"],[role="progressbar"],[aria-busy="true"],mat-spinner,.mat-mdc-progress-spinner';
               const a=light?{elements:[...new Set((this.readRoots||[document]).flatMap(root=>Array.from(root.querySelectorAll(selector))))],shadows:out.shadowRoots,frames:out.iframeRoots}:this.walk();
               const ed=this.editors(a.elements),btn=this.buttons(a.elements);
-              const stop=btn.some(e=>!e.disabled&&/(stop generating|stop response|stop|cancel)/i.test(this.info(e))&&this.visible(e));
+              const stop=btn.some(e=>{
+                if(!this.visible(e)||e.disabled||e.getAttribute?.("aria-disabled")==="true")return false;
+                if(e.closest?.('ms-run-settings,ms-right-side-panel,[class*="run-settings"],[class*="stop-sequence"]'))return false;
+                const labels=[e.getAttribute?.("aria-label"),e.getAttribute?.("title"),e.getAttribute?.("data-tooltip"),(e.textContent||"")];
+                return labels.some(value=>{
+                  const v=String(value||"").replace(/\\s+/g," ").trim();
+                  if(!v||/stop\\s+sequence/i.test(v))return false;
+                  return /^(stop|stop_circle|stop\\s+stop|stop generating|stop response|stop generation|cancel|dừng tạo phản hồi|dừng)$/i.test(v);
+                });
+              });
               const loading=a.elements.filter(e=>e.matches?.('[role="progressbar"],[aria-busy="true"],mat-spinner,.mat-mdc-progress-spinner')&&this.visible(e)).length;
               const isGenerating=stop||loading>0;
               const login=/(accounts.google.com|signin|login)/i.test(location.hostname+location.pathname);

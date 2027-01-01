@@ -69,7 +69,7 @@ object AiStudioOpenAiBridge {
         fun sendProgress(fullText: String, fullReasoning: String) {
             synchronized(writeLock) {
                 if (closed) return
-                val textDelta = computeDelta(lastText, fullText)
+                val textDelta = computeTextDelta(lastText, fullText, isFinal = false)
                 val reasoningDelta = computeDelta(lastReasoning, fullReasoning)
                 if (textDelta.isNotEmpty()) lastText = fullText
                 if (reasoningDelta.isNotEmpty()) lastReasoning = fullReasoning
@@ -84,9 +84,11 @@ object AiStudioOpenAiBridge {
         fun finish(finalText: String, finalReasoning: String) {
             synchronized(writeLock) {
                 if (closed) return
-                val textDelta = computeDelta(lastText, finalText)
+                val textDelta = computeTextDelta(lastText, finalText, isFinal = true)
                 val reasoningDelta = computeDelta(lastReasoning, finalReasoning)
                 if (textDelta.isNotEmpty() || reasoningDelta.isNotEmpty()) {
+                    if (textDelta.isNotEmpty()) lastText = finalText
+                    if (reasoningDelta.isNotEmpty()) lastReasoning = finalReasoning
                     val delta = JSONObject()
                     if (textDelta.isNotEmpty()) delta.put("content", textDelta)
                     if (reasoningDelta.isNotEmpty()) delta.put("reasoning_content", reasoningDelta)
@@ -96,6 +98,16 @@ object AiStudioOpenAiBridge {
                 writeRaw("data: [DONE]\n\n")
                 closed = true
             }
+        }
+
+        private fun computeTextDelta(previous: String, current: String, isFinal: Boolean): String {
+            if (current.isEmpty() || current == previous) return ""
+            if (previous.isEmpty()) return current
+            if (current.startsWith(previous)) return current.substring(previous.length)
+            if (isFinal || current.length >= previous.length + 120) {
+                return "\n\n" + current
+            }
+            return ""
         }
 
         fun fail(message: String) {
