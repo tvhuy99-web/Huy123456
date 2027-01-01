@@ -761,6 +761,12 @@
                             dispatchChange(modelEl);
                         }
                     }
+                    setTimeout(() => {
+                        const connectBtn = document.getElementById('api_button_openai') || document.getElementById('api_button');
+                        if (connectBtn) {
+                            try { connectBtn.click(); } catch (_) {}
+                        }
+                    }, 120);
                 } else {
                     providerSelect.value = strVal;
                     dispatchChange(providerSelect);

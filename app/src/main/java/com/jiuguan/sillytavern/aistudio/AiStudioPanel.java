@@ -32,6 +32,8 @@ final class AiStudioPanel {
             offscreenHost = new FrameLayout(activity);
             offscreenHost.setBackgroundColor(Color.WHITE);
             float dp = activity.getResources().getDisplayMetrics().density;
+            offscreenHost.setElevation(32f * dp);
+            offscreenHost.setTranslationZ(32f * dp);
             int height = Math.max((int)(activity.getResources().getDisplayMetrics().heightPixels*.42f), (int)(260f*dp));
             FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,height,Gravity.TOP);
             root.addView(offscreenHost,0,p);
@@ -69,7 +71,11 @@ final class AiStudioPanel {
         offscreenHost.setImportantForAccessibility(accessibility);
         sessionWebView.setImportantForAccessibility(accessibility);
         if (hidePanelButton != null) hidePanelButton.setVisibility(visible?android.view.View.VISIBLE:android.view.View.GONE);
-        if (visible) { offscreenHost.bringToFront(); offscreenHost.requestLayout(); }
+        if (visible) {
+            offscreenHost.bringToFront();
+            offscreenHost.requestLayout();
+            if (offscreenHost.getParent() instanceof ViewGroup) ((ViewGroup)offscreenHost.getParent()).invalidate();
+        }
         return panelHeight;
     }
     void detach() {

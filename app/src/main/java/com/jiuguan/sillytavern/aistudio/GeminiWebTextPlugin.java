@@ -207,7 +207,19 @@ public class GeminiWebTextPlugin extends Plugin {
         if (active == j) active = null;
     }
 
-    void trace(Job j, String stage, JSONObject details) { journal.trace(j, stage, details); }
+    void trace(Job j, String stage, JSONObject details) {
+        if (j != null) {
+            journal.trace(j, stage, details);
+            JSObject ev = new JSObject();
+            String st = stage == null ? "TRACE" : stage;
+            ev.put("level", (st.contains("FAIL") || st.contains("ERROR") || st.contains("TIMEOUT")) ? "error" : "info");
+            ev.put("stage", st);
+            ev.put("requestId", j.id == null ? "" : j.id);
+            ev.put("message", st);
+            if (details != null) ev.put("details", details);
+            notifyListeners("diagnostic", ev);
+        }
+    }
 
     JSONObject detail(String key, String value) {
         JSONObject obj = new JSONObject();

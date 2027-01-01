@@ -932,6 +932,8 @@
         if (kind === 'webview' && !['webview', 'javascript', 'console', 'promise', 'tài nguyên'].includes(entry.source)) return false;
         if (kind === 'node' && entry.source !== 'node') return false;
         if (kind === 'api' && !['api', 'http', 'network'].includes(entry.source)) return false;
+        if (kind === 'aistudio' && entry.source !== 'aistudio') return false;
+        if (kind === 'gemini-web' && entry.source !== 'gemini-web') return false;
         if (kind === 'world_info' && entry.source !== 'world_info') return false;
         if (state.search && !(String(entry.message).toLowerCase().includes(state.search) || String(entry.source).toLowerCase().includes(state.search))) return false;
         return true;
@@ -1005,6 +1007,8 @@
             ['webview', 'WebView'],
             ['node', 'Máy chủ'],
             ['api', 'API / Mạng'],
+            ['aistudio', 'AI Studio'],
+            ['gemini-web', 'Gemini Web'],
             ['world_info', 'Sổ tay'],
         ];
         for (const [key, label] of choices) {
@@ -1305,6 +1309,11 @@
         return true;
     }
 
+    document.addEventListener('click', event => {
+        if (event.target && event.target.closest && event.target.closest('#send_but')) {
+            markLatestTurn(Date.now(), 1500);
+        }
+    }, true);
     installFetchInterceptor();
     attachSillyTavernHooks();
 

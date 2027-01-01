@@ -121,7 +121,7 @@
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         if (window.jQuery) {
-            try { window.jQuery(el).val(value).trigger('change'); } catch (_) {}
+            try { window.jQuery(el).val(value).trigger('input').trigger('change'); } catch (_) {}
         }
     }
 
@@ -1259,6 +1259,10 @@
             const picked = providerSelectEl.value;
             if (isWebProvider(picked)) {
                 configureNativeCustomForWebProvider(picked);
+                setTimeout(() => {
+                    const btn = findActiveConnectButton();
+                    if (btn) triggerNativeClick(btn);
+                }, 120);
                 statusOverride = null;
                 refreshAll(true);
                 fetchWebBridgeState(true);

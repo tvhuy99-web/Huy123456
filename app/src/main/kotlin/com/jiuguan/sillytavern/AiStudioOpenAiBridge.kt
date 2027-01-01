@@ -146,10 +146,10 @@ object AiStudioOpenAiBridge {
             appContext = activity.applicationContext
             if (!pluginsAttached) {
                 aiStudioPlugin.attach(activity, activity.applicationContext) { event, data ->
-                    handlePluginEvent(event, data)
+                    handlePluginEvent("aistudio", event, data)
                 }
                 geminiWebPlugin.attach(activity, activity.applicationContext) { event, data ->
-                    handlePluginEvent(event, data)
+                    handlePluginEvent("gemini-web", event, data)
                 }
                 pluginsAttached = true
             } else {
@@ -195,7 +195,42 @@ object AiStudioOpenAiBridge {
         return appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    private fun handlePluginEvent(eventName: String, data: JSObject) {
+    private fun recordDiag(source: String, level: String, stage: String, message: String, reqId: String = "") {
+        val ctx = appContext ?: return
+        val mapped = when (level.lowercase(Locale.US)) {
+            "error" -> "error"
+            "warn", "warning" -> "warn"
+            else -> "info"
+        }
+        val tag = if (source == "gemini-web") "Gemini Web" else "AI Studio"
+        val reqPart = if (reqId.isNotBlank()) "[#${reqId.take(12)}]" else ""
+        DiagnosticStore.record(ctx, mapped, source, "[$tag][$stage]$reqPart $message")
+    }
+
+    private fun handlePluginEvent(source: String, eventName: String, data: JSObject) {
+        if (eventName == "diagnostic") {
+            val stage = data.optString("stage", "NATIVE")
+            val level = data.optString("level", "info")
+            val reqId = data.optString("requestId", "")
+            val msg = data.optString("message", "")
+            val detailsObj = data.optJSONObject("details")
+            val detailStr = if (detailsObj != null && detailsObj.length() > 0) {
+                val parts = mutableListOf<String>()
+                val keys = detailsObj.keys()
+                var count = 0
+                while (keys.hasNext() && count < 12) {
+                    val k = keys.next()
+                    val v = detailsObj.opt(k)
+                    if (v != null && v !== JSONObject.NULL) {
+                        parts.add("$k=$v")
+                        count++
+                    }
+                }
+                if (parts.isNotEmpty()) " | " + parts.joinToString(" ") else ""
+            } else ""
+            recordDiag(source, level, stage, msg + detailStr, reqId)
+            return
+        }
         if (eventName != "textProgress") return
         val reqId = data.optString("requestId", "")
         if (reqId.isEmpty()) return
@@ -222,7 +257,9 @@ object AiStudioOpenAiBridge {
                     }
                 }
             }
-        } catch (_: Exception) {
+            recordDiag("aistudio", "info", "BRIDGE_READY", "Local bridge listening on 127.0.0.1:$PORT")
+        } catch (ex: Exception) {
+            recordDiag("aistudio", "error", "BRIDGE_START_FAILED", ex.message ?: ex.javaClass.simpleName)
         }
     }
 
@@ -237,7 +274,7 @@ object AiStudioOpenAiBridge {
                     writeHttpJson(output, 204, "")
                     return
                 }
-                val path = req.path.substringBefore('?')
+                val path = req.path.substringBefore('?').replace(Regex("/+"), "/").trimEnd('/')
                 when {
                     req.method == "GET" && path == "/aistudio/v1/models" -> {
                         writeHttpJson(output, 200, buildOpenAiModelsResponse(readAiStudioModels(), "default"))
@@ -259,6 +296,7 @@ object AiStudioOpenAiBridge {
                         handleControlPost(output, path, req.body)
                     }
                     else -> {
+                        recordDiag("aistudio", "warn", "BRIDGE_404", "${req.method} $path")
                         writeHttpJson(
                             output,
                             404,
@@ -266,7 +304,8 @@ object AiStudioOpenAiBridge {
                         )
                     }
                 }
-            } catch (_: Exception) {
+            } catch (ex: Exception) {
+                recordDiag("aistudio", "error", "BRIDGE_HTTP_ERROR", ex.message ?: ex.javaClass.simpleName)
             }
         }
     }
@@ -467,6 +506,8 @@ object AiStudioOpenAiBridge {
             args.put("thinkingLevel", getAiStudioThinkingLevel(model))
         }
 
+        val diagSource = if (isGeminiWeb) "gemini-web" else "aistudio"
+        recordDiag(diagSource, "info", "BRIDGE_GEN_START", "model=$model stream=$stream promptChars=${prompt.length}", requestId)
         val plugin: Plugin = if (isGeminiWeb) geminiWebPlugin else aiStudioPlugin
         var streamSession: StreamSession? = null
         if (stream) {
@@ -507,6 +548,7 @@ object AiStudioOpenAiBridge {
             }
         } catch (ex: Exception) {
             val errMsg = ex.cause?.message ?: ex.message ?: "Generation failed"
+            recordDiag(diagSource, "error", "BRIDGE_GEN_ERROR", errMsg, requestId)
             if (stream && streamSession != null) {
                 streamSession.fail(errMsg)
             } else {
