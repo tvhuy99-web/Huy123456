@@ -216,3 +216,44 @@ body.st-cs-mode-api #rm_api_block {
     flex: 1;
   }
 }
+#st-api-studio .st-as-check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid #334155;
+  background: #020617;
+  color: #f1f5f9;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#st-api-studio .st-as-check-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: #38bdf8;
+  flex: 0 0 auto;
+}
+#st-api-studio button.st-as-danger,
+.st-as-dialog button.st-as-danger {
+  background: #7f1d1d;
+  border-color: #dc2626;
+  color: #fef2f2;
+}
+#st-api-studio .st-as-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+#st-api-studio .st-as-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#st-api-studio .st-as-row-actions button {
+  flex: 1 1 140px;
+}

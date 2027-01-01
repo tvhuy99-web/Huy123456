@@ -71,6 +71,15 @@
                 android:value="Running embedded Node.js SillyTavern server" />
         </service>
 
+        <service
+            android:name=".aistudio.AiStudioGenerationService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeping AI Studio and Gemini Web generation active in background" />
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

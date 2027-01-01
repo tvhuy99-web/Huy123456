@@ -170,6 +170,429 @@
         }
     }
 
+
+    const WEB_BRIDGE_CONTROL = 'http://127.0.0.1:8009/control';
+    const AISTUDIO_BRIDGE_URL = 'http://127.0.0.1:8009/aistudio/v1';
+    const GEMINI_WEB_BRIDGE_URL = 'http://127.0.0.1:8009/gemini-web/v1';
+    const VIRTUAL_AISTUDIO = '__aistudio';
+    const VIRTUAL_GEMINI_WEB = '__gemini_web';
+    const DEFAULT_AISTUDIO_MODELS = [
+        { id: 'default', name: 'Mặc định theo trang web (AI Studio)' },
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+        { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+    ];
+    const DEFAULT_GEMINI_WEB_MODEL = { id: 'auto', name: 'Tự động (theo trang web)' };
+
+    let webState = {
+        loaded: false,
+        busy: false,
+        aistudio: { visible: false, models: [], thinkingMap: {} },
+        gemini_web: { visible: false, webMode: 'chat', modelsChat: [], modelsTask: [] },
+    };
+
+    function isWebProvider(id) {
+        return id === VIRTUAL_AISTUDIO || id === VIRTUAL_GEMINI_WEB;
+    }
+
+    function getEffectiveProvider() {
+        const raw = getActiveChatSource();
+        if (raw === 'custom') {
+            const url = (getEl('custom_api_url_text')?.value || '').trim();
+            if (url.startsWith(AISTUDIO_BRIDGE_URL)) return VIRTUAL_AISTUDIO;
+            if (url.startsWith(GEMINI_WEB_BRIDGE_URL)) return VIRTUAL_GEMINI_WEB;
+        }
+        return raw;
+    }
+
+    function syncProviderSelectWithWebProviders(sourceSelect) {
+        if (!providerSelectEl || !sourceSelect) return;
+        const currentVal = getEffectiveProvider();
+        const extraSig = VIRTUAL_AISTUDIO + '::AI Studio::0\n' + VIRTUAL_GEMINI_WEB + '::Gemini Web::0\n';
+        const nextSig = extraSig + computeOptionsSignature(sourceSelect);
+        if (providerSelectEl.dataset.stAsOptSig !== nextSig) {
+            const frag = document.createDocumentFragment();
+            [
+                { value: VIRTUAL_AISTUDIO, label: 'AI Studio' },
+                { value: VIRTUAL_GEMINI_WEB, label: 'Gemini Web' },
+            ].forEach(item => {
+                const opt = document.createElement('option');
+                opt.value = item.value;
+                opt.textContent = item.label;
+                frag.appendChild(opt);
+            });
+            Array.from(sourceSelect.options || []).forEach(srcOpt => {
+                const opt = document.createElement('option');
+                opt.value = srcOpt.value;
+                opt.textContent = (srcOpt.textContent || srcOpt.value || '').trim();
+                opt.disabled = srcOpt.disabled;
+                frag.appendChild(opt);
+            });
+            providerSelectEl.replaceChildren(frag);
+            providerSelectEl.dataset.stAsOptSig = nextSig;
+        }
+        if (providerSelectEl.value !== currentVal) {
+            providerSelectEl.value = currentVal;
+        }
+    }
+
+    function configureNativeCustomForWebProvider(providerId) {
+        ensureChatCompletionDefault();
+        const src = getEl('chat_completion_source');
+        if (src && src.value !== 'custom') applyNativeValue(src, 'custom');
+        const urlEl = getEl('custom_api_url_text');
+        const targetUrl = providerId === VIRTUAL_AISTUDIO ? AISTUDIO_BRIDGE_URL : GEMINI_WEB_BRIDGE_URL;
+        if (urlEl && urlEl.value.trim() !== targetUrl) applyNativeValue(urlEl, targetUrl);
+        const keyEl = getEl('api_key_custom');
+        const keyVal = providerId === VIRTUAL_AISTUDIO ? 'aistudio-local' : 'gemini-web-local';
+        if (keyEl && !keyEl.value.trim()) applyNativeValue(keyEl, keyVal);
+        const modelEl = getEl('custom_model_id');
+        const defModel = providerId === VIRTUAL_AISTUDIO ? 'default' : 'auto';
+        if (modelEl && !modelEl.value.trim()) applyNativeValue(modelEl, defModel);
+    }
+
+    async function webBridgeRequest(path, payload) {
+        const opts = payload === undefined
+            ? { method: 'GET' }
+            : {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || {}),
+            };
+        const resp = await fetch(WEB_BRIDGE_CONTROL + path, opts);
+        const text = await resp.text();
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch (_) {}
+        if (!resp.ok) {
+            throw new Error(data.error || ('HTTP ' + resp.status));
+        }
+        return data;
+    }
+
+    async function fetchWebBridgeState(forceRender = false) {
+        try {
+            const data = await webBridgeRequest('/state');
+            webState.loaded = true;
+            if (data.aistudio) webState.aistudio = data.aistudio;
+            if (data.gemini_web) webState.gemini_web = data.gemini_web;
+            if (forceRender && isWebProvider(getEffectiveProvider())) {
+                renderProviderFields();
+                syncModelSelect();
+            }
+        } catch (_) {
+        }
+    }
+
+    function normalizeWebModelOptions(providerId) {
+        const map = new Map();
+        if (providerId === VIRTUAL_AISTUDIO) {
+            DEFAULT_AISTUDIO_MODELS.forEach(m => map.set(m.id, m.name));
+            (webState.aistudio?.models || []).forEach(item => {
+                const id = typeof item === 'string' ? item.trim() : String(item?.id || '').trim();
+                const name = typeof item === 'string' ? id : String(item?.name || id).trim();
+                if (id) map.set(id, name || id);
+            });
+        } else {
+            map.set(DEFAULT_GEMINI_WEB_MODEL.id, DEFAULT_GEMINI_WEB_MODEL.name);
+            const mode = webState.gemini_web?.webMode === 'task' ? 'task' : 'chat';
+            const list = mode === 'task' ? (webState.gemini_web?.modelsTask || []) : (webState.gemini_web?.modelsChat || []);
+            list.forEach(item => {
+                const id = typeof item === 'string' ? item.trim() : String(item?.id || '').trim();
+                const name = typeof item === 'string' ? id : String(item?.name || id).trim();
+                if (id) map.set(id, name || id);
+            });
+        }
+        const cur = (getEl('custom_model_id')?.value || '').trim();
+        if (cur && !map.has(cur)) map.set(cur, cur);
+        return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    }
+
+    function applyWebModelId(modelId) {
+        const clean = String(modelId || '').trim();
+        const customInput = getEl('custom_model_id');
+        if (customInput) applyNativeValue(customInput, clean);
+        const customSelect = getEl('model_custom_select');
+        if (customSelect) {
+            if (!Array.from(customSelect.options || []).some(o => o.value === clean)) {
+                const opt = document.createElement('option');
+                opt.value = clean;
+                opt.textContent = clean;
+                customSelect.appendChild(opt);
+            }
+            applyNativeValue(customSelect, clean);
+        }
+    }
+
+    function openClearWebSiteDialog(providerId) {
+        const label = providerId === VIRTUAL_AISTUDIO ? 'AI Studio' : 'Gemini Web';
+        openDialog((dialog, close) => {
+            const title = document.createElement('h3');
+            title.textContent = 'Xóa dữ liệu trang web (' + label + ')';
+            dialog.appendChild(title);
+
+            const desc = document.createElement('p');
+            desc.className = 'st-as-note';
+            desc.textContent = 'Thao tác này sẽ xóa cookie, bộ nhớ trình duyệt, danh sách mô hình đã lưu và đăng xuất tài khoản Google dùng chung của cả AI Studio và Gemini Web. Dữ liệu nhân vật và hội thoại trong SillyTavern được giữ nguyên.';
+            dialog.appendChild(desc);
+
+            const confirmBtn = document.createElement('button');
+            confirmBtn.type = 'button';
+            confirmBtn.className = 'st-as-full st-as-danger';
+            confirmBtn.textContent = 'Xác nhận xóa trang web';
+            confirmBtn.addEventListener('click', async () => {
+                close();
+                setStatus('', 'Đang xóa dữ liệu trang web...', true);
+                try {
+                    const route = providerId === VIRTUAL_AISTUDIO ? '/aistudio/clear-site' : '/gemini-web/clear-site';
+                    await webBridgeRequest(route, {});
+                    await fetchWebBridgeState(true);
+                    setStatus('ok', 'Đã xóa dữ liệu trang web và đăng xuất phiên Google.', true);
+                } catch (err) {
+                    setStatus('err', 'Không thể xóa trang web: ' + (err?.message || err), true);
+                }
+            });
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'st-as-full';
+            cancelBtn.textContent = 'Hủy';
+            cancelBtn.addEventListener('click', close);
+
+            dialog.append(confirmBtn, cancelBtn);
+        });
+    }
+
+    function renderWebProviderCard(providerId) {
+        if (!fieldsCardEl) return;
+        fieldsCardEl.textContent = '';
+
+        if (!webState.loaded) {
+            fetchWebBridgeState(true);
+        }
+
+        if (providerId === VIRTUAL_GEMINI_WEB) {
+            const modeWrap = document.createElement('div');
+            modeWrap.className = 'st-as-field';
+            const modeLabel = document.createElement('label');
+            modeLabel.className = 'st-as-label';
+            modeLabel.setAttribute('aria-hidden', 'true');
+            modeLabel.textContent = 'Chế độ Gemini Web';
+            const modeSelect = document.createElement('select');
+            modeSelect.setAttribute('aria-label', 'Chế độ Gemini Web');
+            [
+                { value: 'chat', label: 'Trò chuyện (mặc định trò chuyện tạm thời)' },
+                { value: 'task', label: 'Công việc' },
+            ].forEach(item => {
+                const opt = document.createElement('option');
+                opt.value = item.value;
+                opt.textContent = item.label;
+                modeSelect.appendChild(opt);
+            });
+            modeSelect.value = webState.gemini_web?.webMode === 'task' ? 'task' : 'chat';
+            modeSelect.addEventListener('change', async () => {
+                try {
+                    await webBridgeRequest('/gemini-web/set-mode', { webMode: modeSelect.value });
+                    webState.gemini_web.webMode = modeSelect.value;
+                    syncModelSelect();
+                    setStatus('ok', 'Đã chuyển chế độ Gemini Web: ' + (modeSelect.value === 'task' ? 'Công việc' : 'Trò chuyện'), true);
+                } catch (err) {
+                    setStatus('err', 'Lỗi đổi chế độ Gemini Web: ' + (err?.message || err), true);
+                }
+            });
+            modeWrap.append(modeLabel, modeSelect);
+            fieldsCardEl.appendChild(modeWrap);
+
+            const loginBtn = document.createElement('button');
+            loginBtn.type = 'button';
+            loginBtn.className = 'st-as-full st-as-primary';
+            loginBtn.textContent = 'Mở Google / Gemini Web để đăng nhập';
+            loginBtn.addEventListener('click', async () => {
+                try {
+                    await webBridgeRequest('/gemini-web/open-session', {});
+                    await fetchWebBridgeState(true);
+                    setStatus('ok', 'Đã mở trang web Gemini để đăng nhập.', true);
+                } catch (err) {
+                    setStatus('err', 'Gemini Web: ' + (err?.message || err), true);
+                }
+            });
+            fieldsCardEl.appendChild(loginBtn);
+
+            const checkRow = document.createElement('label');
+            checkRow.className = 'st-as-check-row';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = !!webState.gemini_web?.visible;
+            checkbox.setAttribute('aria-label', 'Hiển thị trang web Gemini');
+            checkbox.addEventListener('change', async () => {
+                checkbox.disabled = true;
+                try {
+                    await webBridgeRequest('/gemini-web/visibility', { visible: checkbox.checked });
+                    webState.gemini_web.visible = checkbox.checked;
+                    setStatus('ok', checkbox.checked ? 'Đang hiển thị trang web Gemini.' : 'Đã ẩn trang web Gemini.', true);
+                } catch (err) {
+                    checkbox.checked = !checkbox.checked;
+                    setStatus('err', 'Gemini Web: ' + (err?.message || err), true);
+                } finally {
+                    checkbox.disabled = false;
+                }
+            });
+            const checkText = document.createElement('span');
+            checkText.setAttribute('aria-hidden', 'true');
+            checkText.textContent = 'Hiển thị trang web Gemini';
+            checkRow.append(checkbox, checkText);
+            fieldsCardEl.appendChild(checkRow);
+
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.className = 'st-as-full st-as-danger';
+            clearBtn.textContent = 'Xóa trang web';
+            clearBtn.addEventListener('click', () => openClearWebSiteDialog(VIRTUAL_GEMINI_WEB));
+            fieldsCardEl.appendChild(clearBtn);
+
+            setHidden(fieldsCardEl, false);
+            return;
+        }
+
+        const loginBtn = document.createElement('button');
+        loginBtn.type = 'button';
+        loginBtn.className = 'st-as-full st-as-primary';
+        loginBtn.textContent = 'Mở Google / AI Studio để đăng nhập';
+        loginBtn.addEventListener('click', async () => {
+            try {
+                await webBridgeRequest('/aistudio/open-session', {});
+                await fetchWebBridgeState(true);
+                setStatus('ok', 'Đã mở trang web AI Studio để đăng nhập.', true);
+            } catch (err) {
+                setStatus('err', 'AI Studio: ' + (err?.message || err), true);
+            }
+        });
+        fieldsCardEl.appendChild(loginBtn);
+
+        const checkRow = document.createElement('label');
+        checkRow.className = 'st-as-check-row';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = !!webState.aistudio?.visible;
+        checkbox.setAttribute('aria-label', 'Hiển thị trang web AI Studio');
+        checkbox.addEventListener('change', async () => {
+            checkbox.disabled = true;
+            try {
+                await webBridgeRequest('/aistudio/visibility', { visible: checkbox.checked });
+                webState.aistudio.visible = checkbox.checked;
+                setStatus('ok', checkbox.checked ? 'Đang hiển thị trang web AI Studio.' : 'Đã ẩn trang web AI Studio.', true);
+            } catch (err) {
+                checkbox.checked = !checkbox.checked;
+                setStatus('err', 'AI Studio: ' + (err?.message || err), true);
+            } finally {
+                checkbox.disabled = false;
+            }
+        });
+        const checkText = document.createElement('span');
+        checkText.setAttribute('aria-hidden', 'true');
+        checkText.textContent = 'Hiển thị trang web AI Studio';
+        checkRow.append(checkbox, checkText);
+        fieldsCardEl.appendChild(checkRow);
+
+        const curModel = (getEl('custom_model_id')?.value || 'default').trim().replace(/^models\//i, '') || 'default';
+        const thinkEntry = webState.aistudio?.thinkingMap?.[curModel];
+        const thinkOptions = Array.isArray(thinkEntry?.options) ? thinkEntry.options : [];
+        const thinkWrap = document.createElement('div');
+        thinkWrap.className = 'st-as-field';
+        if (thinkOptions.length > 0) {
+            const tLabel = document.createElement('label');
+            tLabel.className = 'st-as-label';
+            tLabel.setAttribute('aria-hidden', 'true');
+            tLabel.textContent = 'Mức suy nghĩ AI Studio';
+            const tSel = document.createElement('select');
+            tSel.setAttribute('aria-label', 'Mức suy nghĩ AI Studio');
+            const defOpt = document.createElement('option');
+            defOpt.value = 'default';
+            defOpt.textContent = 'Mặc định theo trang web';
+            tSel.appendChild(defOpt);
+            thinkOptions.forEach(optItem => {
+                const val = typeof optItem === 'string' ? optItem : String(optItem?.value || optItem?.id || optItem?.label || '');
+                const lbl = typeof optItem === 'string' ? optItem : String(optItem?.label || val);
+                if (!val) return;
+                const opt = document.createElement('option');
+                opt.value = val;
+                opt.textContent = lbl;
+                tSel.appendChild(opt);
+            });
+            tSel.value = thinkEntry?.level || 'default';
+            tSel.addEventListener('change', async () => {
+                try {
+                    await webBridgeRequest('/aistudio/set-thinking', { model: curModel, thinkingLevel: tSel.value });
+                    if (!webState.aistudio.thinkingMap[curModel]) webState.aistudio.thinkingMap[curModel] = { options: thinkOptions };
+                    webState.aistudio.thinkingMap[curModel].level = tSel.value;
+                    setStatus('ok', 'Đã lưu mức suy nghĩ: ' + selectedOptionText(tSel), true);
+                } catch (err) {
+                    setStatus('err', 'Lỗi lưu mức suy nghĩ: ' + (err?.message || err), true);
+                }
+            });
+            thinkWrap.append(tLabel, tSel);
+        } else {
+            const tNote = document.createElement('p');
+            tNote.className = 'st-as-note';
+            tNote.textContent = 'Mức suy nghĩ: dùng mặc định theo trang web (AI Studio).';
+            thinkWrap.appendChild(tNote);
+        }
+
+        const rowActions = document.createElement('div');
+        rowActions.className = 'st-as-row-actions';
+
+        const refreshThinkBtn = document.createElement('button');
+        refreshThinkBtn.type = 'button';
+        refreshThinkBtn.textContent = 'Làm mới mức suy nghĩ';
+        refreshThinkBtn.addEventListener('click', async () => {
+            refreshThinkBtn.disabled = true;
+            setStatus('', 'Đang đọc mức suy nghĩ từ AI Studio...', true);
+            try {
+                const res = await webBridgeRequest('/aistudio/list-thinking', { model: curModel });
+                await fetchWebBridgeState(true);
+                const count = Array.isArray(res?.options) ? res.options.length : 0;
+                setStatus('ok', count > 0 ? ('Đã tải ' + count + ' mức suy nghĩ cho ' + curModel) : 'Mô hình này không có danh sách mức suy nghĩ riêng, dùng mặc định.', true);
+            } catch (err) {
+                setStatus('err', 'Không đọc được mức suy nghĩ: ' + (err?.message || err), true);
+            } finally {
+                refreshThinkBtn.disabled = false;
+            }
+        });
+
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'st-as-danger';
+        clearBtn.textContent = 'Xóa trang web';
+        clearBtn.addEventListener('click', () => openClearWebSiteDialog(VIRTUAL_AISTUDIO));
+
+        rowActions.append(refreshThinkBtn, clearBtn);
+        thinkWrap.appendChild(rowActions);
+        fieldsCardEl.appendChild(thinkWrap);
+
+        setHidden(fieldsCardEl, false);
+    }
+
+    async function handleLoadWebProviderModels(providerId) {
+        if (!loadModelsBtn) return;
+        loadModelsBtn.disabled = true;
+        const label = providerId === VIRTUAL_AISTUDIO ? 'AI Studio' : 'Gemini Web';
+        setStatus('', 'Đang tải danh sách mô hình từ ' + label + '...', true);
+        try {
+            configureNativeCustomForWebProvider(providerId);
+            const route = providerId === VIRTUAL_AISTUDIO ? '/aistudio/list-models' : '/gemini-web/list-models';
+            const payload = providerId === VIRTUAL_GEMINI_WEB ? { webMode: webState.gemini_web?.webMode || 'chat' } : {};
+            const res = await webBridgeRequest(route, payload);
+            await fetchWebBridgeState(false);
+            syncModelSelect();
+            const count = Array.isArray(res?.models) ? res.models.length : 0;
+            const nativeBtn = findActiveConnectButton();
+            if (nativeBtn) triggerNativeClick(nativeBtn);
+            setStatus('ok', count > 0 ? ('Đã tải ' + count + ' mô hình từ ' + label + '.') : ('Đã kết nối ' + label + ' (dùng mô hình mặc định).'), true);
+        } catch (err) {
+            setStatus('err', 'Lỗi tải mô hình ' + label + ': ' + (err?.message || err), true);
+        } finally {
+            loadModelsBtn.disabled = false;
+        }
+    }
+
     function getActiveChatSource() {
         return getEl('chat_completion_source')?.value || 'openai';
     }
@@ -275,6 +698,11 @@
 
     function renderProviderFields() {
         if (!fieldsCardEl) return;
+        const eff = getEffectiveProvider();
+        if (isWebProvider(eff)) {
+            renderWebProviderCard(eff);
+            return;
+        }
         fieldsCardEl.textContent = '';
 
         const source = getActiveChatSource();
@@ -299,6 +727,30 @@
     }
 
     function syncModelSelect() {
+        const eff = getEffectiveProvider();
+        if (isWebProvider(eff)) {
+            if (!modelFieldWrap || !modelSelectEl) return;
+            setHidden(modelFieldWrap, false);
+            const options = normalizeWebModelOptions(eff);
+            const curVal = (getEl('custom_model_id')?.value || (eff === VIRTUAL_AISTUDIO ? 'default' : 'auto')).trim();
+            const sig = options.map(o => o.id + '::' + o.name).join('\n');
+            if (modelSelectEl.dataset.stAsOptSig !== sig) {
+                const frag = document.createDocumentFragment();
+                options.forEach(o => {
+                    const opt = document.createElement('option');
+                    opt.value = o.id;
+                    opt.textContent = o.name;
+                    frag.appendChild(opt);
+                });
+                modelSelectEl.replaceChildren(frag);
+                modelSelectEl.dataset.stAsOptSig = sig;
+            }
+            if (modelSelectEl.value !== curVal) modelSelectEl.value = curVal;
+            if (loadModelsBtn) loadModelsBtn.textContent = 'Tải danh sách Model';
+            if (findModelBtn) setHidden(findModelBtn, true);
+            return;
+        }
+        if (loadModelsBtn) loadModelsBtn.textContent = 'Kết nối & Tải mô hình';
         const nativeModel = findActiveNativeModelSelect();
         if (!modelFieldWrap || !modelSelectEl) return;
         if (!nativeModel) {
@@ -332,7 +784,7 @@
 
         const sourceSelect = getEl('chat_completion_source');
         if (providerSelectEl && sourceSelect) {
-            syncSelectOptions(providerSelectEl, sourceSelect);
+            syncProviderSelectWithWebProviders(sourceSelect);
         }
 
         const profileNative = getEl('connection_profiles');
@@ -345,7 +797,7 @@
             }
         }
 
-        const renderKey = getActiveChatSource();
+        const renderKey = getEffectiveProvider();
         if (forceRebuild || renderKey !== lastRenderedKey) {
             lastRenderedKey = renderKey;
             renderProviderFields();
@@ -377,6 +829,11 @@
     }
 
     function handleConnectAndLoadModels() {
+        const eff = getEffectiveProvider();
+        if (isWebProvider(eff)) {
+            handleLoadWebProviderModels(eff);
+            return;
+        }
         const btn = findActiveConnectButton();
         if (!btn) {
             setStatus('err', 'Không tìm thấy nút kết nối API.', true);
@@ -798,8 +1255,16 @@
         providerSelectEl.setAttribute('aria-label', 'Nhà cung cấp API');
         providerSelectEl.addEventListener('change', () => {
             ensureChatCompletionDefault();
+            const picked = providerSelectEl.value;
+            if (isWebProvider(picked)) {
+                configureNativeCustomForWebProvider(picked);
+                statusOverride = null;
+                refreshAll(true);
+                fetchWebBridgeState(true);
+                return;
+            }
             const src = getEl('chat_completion_source');
-            if (src) applyNativeValue(src, providerSelectEl.value);
+            if (src) applyNativeValue(src, picked);
             statusOverride = null;
             refreshAll(true);
         });
@@ -858,6 +1323,13 @@
         modelSelectEl.id = 'st-as-model';
         modelSelectEl.setAttribute('aria-label', 'Chọn mô hình');
         modelSelectEl.addEventListener('change', () => {
+            const eff = getEffectiveProvider();
+            if (isWebProvider(eff)) {
+                applyWebModelId(modelSelectEl.value);
+                if (eff === VIRTUAL_AISTUDIO) renderProviderFields();
+                setStatus('ok', 'Đã chọn mô hình: ' + selectedOptionText(modelSelectEl), true);
+                return;
+            }
             const nativeModel = findActiveNativeModelSelect();
             if (nativeModel) applyNativeValue(nativeModel, modelSelectEl.value);
             setStatus('ok', 'Đã chọn mô hình: ' + selectedOptionText(modelSelectEl), true);
@@ -895,6 +1367,16 @@
         applyBtn.className = 'st-as-primary';
         applyBtn.textContent = 'Áp dụng';
         applyBtn.addEventListener('click', () => {
+            const eff = getEffectiveProvider();
+            if (isWebProvider(eff)) {
+                configureNativeCustomForWebProvider(eff);
+                const btn = findActiveConnectButton();
+                if (btn) triggerNativeClick(btn);
+                const label = eff === VIRTUAL_AISTUDIO ? 'AI Studio' : 'Gemini Web';
+                setStatus('ok', 'Đã áp dụng kết nối ' + label + '.', true);
+                setTimeout(() => { statusOverride = null; refreshAll(false); }, 800);
+                return;
+            }
             handleConnectAndLoadModels();
         });
         footer.appendChild(applyBtn);

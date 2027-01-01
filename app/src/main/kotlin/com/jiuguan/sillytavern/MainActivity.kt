@@ -171,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setAccessibilityHeading(chatActiveCharacter, true)
         setupSettingsPanel()
         setupWebView()
+        AiStudioOpenAiBridge.attach(this)
 
         selectMainTab(MainTab.CHARACTERS)
         webView.loadUrl(serverUrl)
@@ -1373,6 +1374,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         activityResumed = false
+        AiStudioOpenAiBridge.onPause()
         if (!backgroundGenerationActive) {
             webView.onPause()
             webViewSuspended = true
@@ -1382,6 +1384,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        AiStudioOpenAiBridge.onResume()
         webView.onResume()
         webViewSuspended = false
     }
@@ -1389,6 +1392,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         mainScope.cancel()
         NodeService.setGenerationActive(applicationContext, false)
+        AiStudioOpenAiBridge.onDestroy(this)
         speechBridge?.shutdown()
         webView.destroy()
         super.onDestroy()
