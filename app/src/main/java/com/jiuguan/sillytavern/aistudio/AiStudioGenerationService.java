@@ -186,7 +186,11 @@ public class AiStudioGenerationService extends Service {
         super.onDestroy();
     }
 
-    @Override public void onTimeout(int startId, int fgsType) {
+    @Override public void onTimeout(int startId) {
+        onTimeout(startId, 0);
+    }
+
+    public void onTimeout(int startId, int fgsType) {
         synchronized (ACTIVE_TOKENS) {
             ACTIVE_TOKENS.clear();
         }
