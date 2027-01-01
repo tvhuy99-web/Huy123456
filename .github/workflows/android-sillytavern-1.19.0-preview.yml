@@ -103,6 +103,18 @@ jobs:
         if: steps.cache-st-bundle.outputs.cache-hit == 'true'
         run: python scripts/verify_upgrade_bundle.py
 
+      - name: Cache bundled third-party extensions
+        id: cache-bundled-extensions
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/bundled_extensions.zip
+          key: bundled-extensions-v1-${{ hashFiles('scripts/package_bundled_extensions.py') }}
+
+      - name: Package bundled third-party extensions
+        if: steps.cache-bundled-extensions.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: python scripts/package_bundled_extensions.py
+
       - name: Browser-test Preset Studio with real SillyTavern 1.19.0 HTML
         timeout-minutes: 8
         run: |

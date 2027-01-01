@@ -884,7 +884,8 @@
                     return;
                 }
             }
-            if (Date.now() - startedWall > 15000) {
+            const maxWaitMs = isWebProvider(getEffectiveProvider()) ? 45000 : 15000;
+            if (Date.now() - startedWall > maxWaitMs) {
                 const conn = getConnectionState();
                 if (conn.kind === 'ok') {
                     finish('ok', conn.text);

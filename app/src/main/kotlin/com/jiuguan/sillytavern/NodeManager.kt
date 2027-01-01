@@ -269,6 +269,96 @@ class NodeManager(private val context: Context) {
                 Log.w(TAG, "Failed to sync bundled extension file $fileName: ${e.message}")
             }
         }
+        extractBundledExtensionsZip(extRoot)
+        ensureDefaultBundledExtensionsEnabled()
+    }
+
+    private fun extractBundledExtensionsZip(extRoot: File) {
+        val canonicalRoot = extRoot.canonicalPath + File.separator
+        val skipFolders = mutableSetOf<String>()
+        val bundledFolders = listOf(
+            "JS-Slash-Runner",
+            "ST-Prompt-Template",
+            "SillyTavern-WorldInfoInfo",
+            "GuidedGenerations-Extension"
+        )
+        for (folder in bundledFolders) {
+            if (File(extRoot, "$folder/manifest.json").isFile) {
+                skipFolders.add(folder)
+            }
+        }
+        if (skipFolders.size == bundledFolders.size) return
+        try {
+            context.assets.open("bundled_extensions.zip").use { raw ->
+                ZipInputStream(BufferedInputStream(raw)).use { zis ->
+                    var entry = zis.nextEntry
+                    val buffer = ByteArray(16384)
+                    while (entry != null) {
+                        val name = entry.name.replace('\\', '/').trimStart('/')
+                        val topFolder = name.substringBefore('/', "")
+                        if (topFolder.isNotEmpty() && !skipFolders.contains(topFolder)) {
+                            val outFile = File(extRoot, name)
+                            if (outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                if (entry.isDirectory) {
+                                    outFile.mkdirs()
+                                } else {
+                                    outFile.parentFile?.mkdirs()
+                                    FileOutputStream(outFile).use { fos ->
+                                        var read = zis.read(buffer)
+                                        while (read != -1) {
+                                            fos.write(buffer, 0, read)
+                                            read = zis.read(buffer)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Skipping bundled_extensions.zip extraction: ${e.message}")
+        }
+    }
+
+    private fun ensureDefaultBundledExtensionsEnabled() {
+        val marker = File(stDataDir, ".bundled_ext_v1_enabled")
+        if (marker.exists()) return
+        val settingsFile = File(stDataDir, "default-user/settings.json")
+        if (!settingsFile.isFile) return
+        try {
+            val root = org.json.JSONObject(settingsFile.readText(Charsets.UTF_8))
+            val extSettings = root.optJSONObject("extension_settings")
+                ?: org.json.JSONObject().also { root.put("extension_settings", it) }
+            val bundledIds = setOf(
+                "third-party/card-studio-memory",
+                "third-party/JS-Slash-Runner",
+                "third-party/ST-Prompt-Template",
+                "third-party/SillyTavern-WorldInfoInfo",
+                "third-party/GuidedGenerations-Extension"
+            )
+            val disabled = extSettings.optJSONArray("disabledExtensions")
+            if (disabled != null) {
+                val kept = org.json.JSONArray()
+                for (i in 0 until disabled.length()) {
+                    val item = disabled.optString(i, "")
+                    if (item.isNotEmpty() && !bundledIds.contains(item)) {
+                        kept.put(item)
+                    }
+                }
+                extSettings.put("disabledExtensions", kept)
+            }
+            val ejs = extSettings.optJSONObject("ejs")
+                ?: org.json.JSONObject().also { extSettings.put("ejs", it) }
+            if (!ejs.has("enabled")) ejs.put("enabled", true)
+            if (!ejs.has("sandbox")) ejs.put("sandbox", true)
+            settingsFile.writeText(root.toString(4), Charsets.UTF_8)
+            marker.writeText("1", Charsets.UTF_8)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to initialize bundled extension defaults: ${e.message}")
+        }
     }
 
     /**

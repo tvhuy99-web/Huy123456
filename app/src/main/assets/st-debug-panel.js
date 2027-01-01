@@ -28,7 +28,6 @@
             console: true,
             prompts: false,
             raw: false,
-            summaries: false,
             network: false,
         },
         pendingWorldInfo: [],
@@ -775,7 +774,6 @@
 
             if (types.CHAT_CHANGED) {
                 events.on(types.CHAT_CHANGED, () => {
-                    if (root?.open && state.openGroups.summaries) scheduleRender();
                 });
             }
         }).catch(() => {});
@@ -1116,65 +1114,6 @@
         }
     }
 
-    function renderSummaries(host) {
-        const loading = node('p', 'Đang đọc dữ liệu tóm tắt từ SillyTavern...');
-        host.append(loading);
-        getScriptModule().then(mod => {
-            host.replaceChildren();
-            const meta = mod.chat_metadata || {};
-            const extPrompts = mod.extension_prompts || {};
-            const memoryText = String(meta.memory || meta.summary || extPrompts['1_memory']?.value || '').trim();
-            const messageSummaries = [];
-            if (Array.isArray(mod.chat)) {
-                mod.chat.forEach((m, idx) => {
-                    const extraMem = m?.extra?.memory || m?.extra?.summary;
-                    if (typeof extraMem === 'string' && extraMem.trim()) {
-                        messageSummaries.push({ index: idx + 1, text: extraMem.trim() });
-                    }
-                });
-            }
-
-            if (!memoryText && messageSummaries.length === 0) {
-                host.append(node('p', 'Chưa có dữ liệu tóm tắt (Summarize / Memory) cho cuộc trò chuyện hiện tại.'));
-                return;
-            }
-
-            if (memoryText) {
-                const block = node('section', undefined, 'st-db-section');
-                const header = node('div', undefined, 'st-db-section-header');
-                const estTokens = Math.ceil(memoryText.length / 3.5);
-                header.append(node('h4', `Tóm tắt hiện tại (~${estTokens.toLocaleString('vi-VN')} token)`));
-                header.append(button('Sao chép', () => copy(memoryText, 'Đã sao chép tóm tắt')));
-                block.append(header);
-                const pre = node('pre', memoryText);
-                pre.tabIndex = 0;
-                block.append(pre);
-                host.append(block);
-            }
-
-            if (messageSummaries.length > 0) {
-                const block = node('section', undefined, 'st-db-section');
-                const header = node('div', undefined, 'st-db-section-header');
-                header.append(node('h4', `Tóm tắt theo lượt (${messageSummaries.length} mục)`));
-                header.append(button('Sao chép tất cả', () => copy(messageSummaries.map(x => `[Tin #${x.index}]\n${x.text}`).join('\n\n'), 'Đã sao chép toàn bộ tóm tắt')));
-                block.append(header);
-                const list = node('div', undefined, 'st-db-content');
-                messageSummaries.forEach(item => {
-                    const row = node('div', undefined, 'st-db-part');
-                    row.tabIndex = 0;
-                    row.append(node('span', `[Tin #${item.index}] `, 'st-db-index'));
-                    row.append(node('span', item.text));
-                    list.append(row);
-                });
-                block.append(list);
-                host.append(block);
-            }
-        }).catch(() => {
-            host.replaceChildren();
-            host.append(node('p', 'Không thể đọc dữ liệu tóm tắt từ phiên SillyTavern.'));
-        });
-    }
-
     function renderNetwork(host) {
         if (!state.networkLogs.length) {
             host.append(node('p', 'Chưa có nhật ký mạng nào.'));
@@ -1232,7 +1171,6 @@
         if (key === 'console') renderConsole(host);
         else if (key === 'prompts') renderTurns(host, false);
         else if (key === 'raw') renderTurns(host, true);
-        else if (key === 'summaries') renderSummaries(host);
         else if (key === 'network') renderNetwork(host);
     }
 
@@ -1273,10 +1211,9 @@
 
         const groups = [
             ['console', '1. BẢNG ĐIỀU KHIỂN HỆ THỐNG (CONSOLE)'],
-            ['prompts', '4. LỜI NHẮC GỬI ĐI (PROMPTS)'],
-            ['raw', '5. PHẢN HỒI AI (RAW RESPONSE)'],
-            ['summaries', '6. TÓM TẮT (SUMMARIES)'],
-            ['network', '8. NETWORK INSPECTOR (CURL)'],
+            ['prompts', '2. LỜI NHẮC GỬI ĐI (PROMPTS)'],
+            ['raw', '3. PHẢN HỒI AI (RAW RESPONSE)'],
+            ['network', '4. NETWORK INSPECTOR (CURL)'],
         ];
 
         const groupEls = new Map();
