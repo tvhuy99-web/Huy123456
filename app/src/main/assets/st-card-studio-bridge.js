@@ -178,6 +178,8 @@
 
     let currentMode = 'chat';
     let drawerRetryTimer = null;
+    let drawerGuardObserver = null;
+    let drawerGuardedEl = null;
 
     function closeAllDrawers(exceptContent) {
         document.querySelectorAll('#top-settings-holder .drawer-content.openDrawer').forEach(panel => {
@@ -254,6 +256,7 @@
             }
         }
 
+        attachDrawerGuard(content, icon);
         if (attempt < 6) {
             drawerRetryTimer = setTimeout(() => {
                 if (currentMode === mode && !content.classList.contains('openDrawer')) {
@@ -262,6 +265,67 @@
             }, 300);
         }
         return true;
+    }
+
+    function restoreActiveDrawer() {
+        const cfg = DRAWER_MODES[currentMode];
+        if (!cfg) return;
+        const content = document.querySelector(cfg.content);
+        if (!content) return;
+        const icon = document.querySelector(cfg.icon);
+        if (content.classList.contains('closedDrawer')) {
+            content.classList.remove('closedDrawer');
+        }
+        if (!content.classList.contains('openDrawer')) {
+            content.classList.add('openDrawer');
+        }
+        if (content.hasAttribute('inert')) {
+            content.removeAttribute('inert');
+        }
+        if (content.getAttribute('aria-hidden') === 'true') {
+            content.removeAttribute('aria-hidden');
+        }
+        if (content.style.display === 'none') {
+            content.style.display = '';
+        }
+        if (icon) {
+            if (icon.classList.contains('closedIcon')) icon.classList.remove('closedIcon');
+            if (!icon.classList.contains('openIcon')) icon.classList.add('openIcon');
+        }
+    }
+
+    function detachDrawerGuard() {
+        if (drawerGuardObserver) {
+            try { drawerGuardObserver.disconnect(); } catch (_) {}
+            drawerGuardObserver = null;
+        }
+        drawerGuardedEl = null;
+    }
+
+    function attachDrawerGuard(content, icon) {
+        if (!content || drawerGuardedEl === content) return;
+        detachDrawerGuard();
+        drawerGuardedEl = content;
+        drawerGuardObserver = new MutationObserver(() => {
+            if (!DRAWER_MODES[currentMode]) return;
+            const needsRestore =
+                content.classList.contains('closedDrawer') ||
+                !content.classList.contains('openDrawer') ||
+                content.hasAttribute('inert') ||
+                content.getAttribute('aria-hidden') === 'true' ||
+                content.style.display === 'none';
+            if (needsRestore) {
+                restoreActiveDrawer();
+            }
+        });
+        drawerGuardObserver.observe(content, {
+            attributes: true,
+            attributeFilter: ['class', 'inert', 'aria-hidden', 'style'],
+        });
+        if (icon && icon.classList.contains('closedIcon')) {
+            icon.classList.remove('closedIcon');
+            icon.classList.add('openIcon');
+        }
     }
 
     function setMode(mode) {
@@ -274,6 +338,7 @@
         document.body.classList.add('st-cs-mode-' + normalized);
 
         if (normalized === 'chat') {
+            detachDrawerGuard();
             if (drawerRetryTimer) {
                 clearTimeout(drawerRetryTimer);
                 drawerRetryTimer = null;
@@ -558,15 +623,53 @@
         const presetSelect = findActivePresetSelect();
         const personaData = await readPersonasList();
 
-        const providerValue = providerSelect ? String(providerSelect.value || '') : '';
-        const providerLabel = getSelectedLabel(providerSelect);
-        const providerOptions = readSelectOptions(providerSelect);
+        const customUrl = String(document.getElementById('custom_api_url_text')?.value || '').trim();
+        let providerValue = providerSelect ? String(providerSelect.value || '') : '';
+        let providerLabel = getSelectedLabel(providerSelect);
+        const baseProviderOptions = readSelectOptions(providerSelect);
+        const providerOptions = [
+            { value: '__aistudio', label: 'AI Studio (Web)' },
+            { value: '__gemini_web', label: 'Gemini Web' },
+            ...baseProviderOptions,
+        ];
+        if (providerValue === 'custom') {
+            if (customUrl.startsWith('http://127.0.0.1:8009/aistudio')) {
+                providerValue = '__aistudio';
+                providerLabel = 'AI Studio (Web)';
+            } else if (customUrl.startsWith('http://127.0.0.1:8009/gemini-web')) {
+                providerValue = '__gemini_web';
+                providerLabel = 'Gemini Web';
+            }
+        }
 
         let modelValue = '';
         let modelLabel = '';
         let modelOptions = [];
         let modelIsInput = false;
-        if (modelControl.kind === 'select' && modelControl.el) {
+        if (providerValue === '__aistudio' || providerValue === '__gemini_web') {
+            modelValue = String(document.getElementById('custom_model_id')?.value || '').trim();
+            if (!modelValue) modelValue = providerValue === '__aistudio' ? 'default' : 'auto';
+            modelLabel = modelValue;
+            try {
+                const modelsUrl = providerValue === '__aistudio'
+                    ? 'http://127.0.0.1:8009/aistudio/v1/models'
+                    : 'http://127.0.0.1:8009/gemini-web/v1/models';
+                const resp = await fetch(modelsUrl);
+                if (resp.ok) {
+                    const data = await resp.json();
+                    const list = Array.isArray(data?.data) ? data.data : [];
+                    modelOptions = list.map(m => ({
+                        value: String(m.id || ''),
+                        label: String(m.name || m.id || ''),
+                    })).filter(m => m.value);
+                    const matched = modelOptions.find(m => m.value === modelValue);
+                    if (matched) modelLabel = matched.label;
+                }
+            } catch (_) {}
+            if (!modelOptions.length) {
+                modelIsInput = true;
+            }
+        } else if (modelControl.kind === 'select' && modelControl.el) {
             modelValue = String(modelControl.el.value || '');
             modelLabel = getSelectedLabel(modelControl.el) || modelValue;
             modelOptions = readSelectOptions(modelControl.el);
@@ -632,8 +735,36 @@
                     mainApi.value = 'openai';
                     dispatchChange(mainApi);
                 }
-                providerSelect.value = String(value);
-                dispatchChange(providerSelect);
+                const strVal = String(value);
+                if (strVal === '__aistudio' || strVal === '__gemini_web') {
+                    providerSelect.value = 'custom';
+                    dispatchChange(providerSelect);
+                    const urlEl = document.getElementById('custom_api_url_text');
+                    const keyEl = document.getElementById('api_key_custom');
+                    const modelEl = document.getElementById('custom_model_id');
+                    const isAiStudio = strVal === '__aistudio';
+                    const targetUrl = isAiStudio
+                        ? 'http://127.0.0.1:8009/aistudio/v1'
+                        : 'http://127.0.0.1:8009/gemini-web/v1';
+                    if (urlEl) {
+                        urlEl.value = targetUrl;
+                        dispatchChange(urlEl);
+                    }
+                    if (keyEl && !String(keyEl.value || '').trim()) {
+                        keyEl.value = isAiStudio ? 'aistudio-local' : 'gemini-web-local';
+                        dispatchChange(keyEl);
+                    }
+                    if (modelEl) {
+                        const cur = String(modelEl.value || '').trim();
+                        if (!cur || cur === 'default' || cur === 'auto') {
+                            modelEl.value = isAiStudio ? 'default' : 'auto';
+                            dispatchChange(modelEl);
+                        }
+                    }
+                } else {
+                    providerSelect.value = strVal;
+                    dispatchChange(providerSelect);
+                }
             } else if (mainApi) {
                 mainApi.value = String(value);
                 dispatchChange(mainApi);
@@ -884,6 +1015,16 @@
         setQuickPreset,
         setQuickPersona,
     };
+
+    window.addEventListener('focus', () => {
+        if (DRAWER_MODES[currentMode]) setTimeout(restoreActiveDrawer, 80);
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && DRAWER_MODES[currentMode]) setTimeout(restoreActiveDrawer, 80);
+    });
+    document.addEventListener('close', () => {
+        if (DRAWER_MODES[currentMode]) setTimeout(restoreActiveDrawer, 60);
+    }, true);
 
     ensureStyle();
     window.STCardStudioHost?.onWebViewReady();

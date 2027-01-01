@@ -133,9 +133,9 @@ public class AiStudioGenerationService extends Service {
         activeLabel = count > 1 ? "AI Studio & Gemini Web" : ((label == null || label.isBlank()) ? "AI Studio" : label);
         try {
             Notification notification = buildNotification(true, false);
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_RUNNING, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             } else {
                 startForeground(NOTIFICATION_RUNNING, notification);
             }

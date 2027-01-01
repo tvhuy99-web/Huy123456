@@ -42,6 +42,7 @@ object AiStudioOpenAiBridge {
     private val geminiWebPlugin = GeminiWebTextPlugin()
     private val activeStreams = ConcurrentHashMap<String, StreamSession>()
     private val executor: ExecutorService = Executors.newCachedThreadPool()
+    private val streamWriteExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var appContext: Context? = null
@@ -132,7 +133,7 @@ object AiStudioOpenAiBridge {
             try {
                 out.write(text.toByteArray(StandardCharsets.UTF_8))
                 out.flush()
-            } catch (_: IOException) {
+            } catch (_: Exception) {
                 closed = true
                 onAbort()
             }
@@ -199,10 +200,11 @@ object AiStudioOpenAiBridge {
         val reqId = data.optString("requestId", "")
         if (reqId.isEmpty()) return
         val session = activeStreams[reqId] ?: return
-        session.sendProgress(
-            data.optString("text", ""),
-            data.optString("reasoning", "")
-        )
+        val fullText = data.optString("text", "")
+        val fullReasoning = data.optString("reasoning", "")
+        streamWriteExecutor.execute {
+            session.sendProgress(fullText, fullReasoning)
+        }
     }
 
     private fun ensureServerStarted() {

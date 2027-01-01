@@ -33,6 +33,8 @@
         pendingWorldInfo: [],
         pendingPromptMeta: null,
         showStateBox: false,
+        latestTurnStartedAt: 0,
+        turnSequence: 0,
     };
 
     let root = null;
@@ -254,15 +256,29 @@
         }
     }
 
+    function markLatestTurn(atMs, minGapMs = 1500) {
+        const now = Number(atMs) || Date.now();
+        if (state.latestTurnStartedAt && (now - state.latestTurnStartedAt) < minGapMs) return;
+        state.latestTurnStartedAt = Math.max(1, now - 250);
+        state.turnSequence += 1;
+        updateStatus();
+        if (root?.open && state.openGroups.console) scheduleRender();
+    }
+
     function combinedLogs() {
+        const cutoff = state.latestTurnStartedAt || 0;
         const all = nativeLogs().concat(state.logs);
         const signatures = new Set();
         return all.filter(item => {
+            if (cutoff > 0) {
+                const ts = Number(item.lastTimestamp || item.timestamp || 0);
+                if (ts > 0 && ts < cutoff) return false;
+            }
             const sig = item.level + '|' + item.source + '|' + item.message + '|' + Math.floor(Number(item.timestamp) / 1000);
             if (signatures.has(sig)) return false;
             signatures.add(sig);
             return true;
-        }).sort((a, b) => Number(b.timestamp) - Number(a.timestamp));
+        }).sort((a, b) => Number(b.lastTimestamp || b.timestamp) - Number(a.lastTimestamp || a.timestamp));
     }
 
     function updateStatus() {
@@ -609,6 +625,7 @@
 
             let netEntry = null;
             if (isGen) {
+                markLatestTurn(startedAt, 5000);
                 const source = parsedJson?.chat_completion_source || parsedJson?.api || 'api';
                 const model = parsedJson?.model || parsedJson?.model_name || '';
                 capture('request', {
@@ -741,6 +758,12 @@
             const events = mod.eventSource;
             const types = mod.event_types;
             if (!events || !types) return;
+
+            if (types.GENERATION_STARTED) {
+                events.on(types.GENERATION_STARTED, () => {
+                    markLatestTurn(Date.now(), 1500);
+                });
+            }
 
             if (types.WORLD_INFO_ACTIVATED) {
                 events.on(types.WORLD_INFO_ACTIVATED, entryList => {
@@ -1012,7 +1035,12 @@
             renderGroup('console');
         }));
         actions.append(button('Sao chép log', () => {
-            return copy(combinedLogs().map(formatLog).join('\n\n'), 'Đã sao chép toàn bộ nhật ký');
+            const list = combinedLogs().filter(logsMatch);
+            if (!list.length) {
+                notice('Không có nhật ký phù hợp ở lượt gần nhất.');
+                return;
+            }
+            return copy(list.map(formatLog).join('\n\n'), 'Đã sao chép nhật ký lượt gần nhất');
         }));
         actions.append(button('Xuất báo cáo lỗi', async () => {
             const snap = await buildSystemStateSnapshot();
@@ -1024,14 +1052,16 @@
                 '--- TRẠNG THÁI HỆ THỐNG ---',
                 snap,
                 '',
-                '--- NHẬT KÝ CONSOLE ---',
+                state.turnSequence > 0 ? '--- NHẬT KÝ CONSOLE (LƯỢT GẦN NHẤT) ---' : '--- NHẬT KÝ CONSOLE ---',
                 ...combinedLogs().map(formatLog),
             ];
-            return copy(lines.join('\n'), 'Đã sao chép báo cáo lỗi');
+            return copy(lines.join('\n'), 'Đã sao chép báo cáo lỗi lượt gần nhất');
         }));
         actions.append(button('Xóa log', () => {
             try { window.STAndroidDiagnostics?.clearLogs?.(); } catch (_) {}
             state.logs = [];
+            state.latestTurnStartedAt = 0;
+            state.turnSequence = 0;
             drawLogs();
             updateStatus();
             notice('Đã xóa nhật ký.');
