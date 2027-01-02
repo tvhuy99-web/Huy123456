@@ -440,13 +440,18 @@
         let firstFallbackChat = -1;
         let lastFallbackChat = -1;
         if (!hasMetaChatFlag) {
+            const unnamedTurns = [];
             sliced.forEach((m, i) => {
                 const r = String(m?.role || '');
-                if (r === 'user' || r === 'assistant') {
-                    if (firstFallbackChat < 0) firstFallbackChat = i;
-                    lastFallbackChat = i;
+                const hasExplicitName = typeof m?.name === 'string' && m.name.trim().length > 0;
+                if ((r === 'user' || r === 'assistant') && !hasExplicitName) {
+                    unnamedTurns.push(i);
                 }
             });
+            if (unnamedTurns.length >= 2) {
+                firstFallbackChat = unnamedTurns[0];
+                lastFallbackChat = unnamedTurns[unnamedTurns.length - 1];
+            }
         }
 
         const prepared = [];

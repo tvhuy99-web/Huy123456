@@ -113,7 +113,7 @@ def main():
         assert page.locator('#native-tts-setting').count()==1
         assert page.get_by_role('heading',name='Text to Speech').count()>=1
         assert page.get_by_role('button',name='Text to Speech',exact=True).count()==1
-        assert page.get_by_role('button',name='Demo, đã tắt').count()==1
+        assert page.get_by_role('button',name='Other configuration',exact=True).count()==1
         assert page.locator('#extensions_settings').is_hidden()
         page.get_by_role('button',name='Text to Speech',exact=True).click()
         assert page.locator('#rm_extensions_block.st-ex-detail').count()==1
@@ -122,6 +122,8 @@ def main():
         assert page.locator('#native-tts-setting').count()==1
         page.get_by_role('button',name='Quay lại').click()
         assert page.locator('#extensions_settings').is_hidden()
+        page.locator('#st-ex-filter').select_option('all')
+        assert page.get_by_role('button',name='Demo, đã tắt').count()==1
         demo=page.get_by_role('button',name='Demo, đã tắt')
         demo.dispatch_event('contextmenu')
         popup=page.get_by_role('dialog')

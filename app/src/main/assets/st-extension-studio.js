@@ -538,7 +538,7 @@
                 const title = button(item.title, () => {
                     mode('detail', item.node, null, item.title);
                 }, 'st-ex-entry-title');
-                title.setAttribute('aria-label', 'Mở cài đặt ' + item.title);
+                title.setAttribute('aria-label', item.title);
                 heading.append(title);
                 card.append(heading);
                 fragment.append(card);

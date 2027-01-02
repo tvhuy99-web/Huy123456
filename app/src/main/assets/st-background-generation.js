@@ -75,7 +75,7 @@
         }
     };
 
-    import(new URL('script.js', document.baseURI).href).then(api => {
+    import(new URL('script.js',document.baseURI).href).then(api => {
         const source = api.eventSource;
         const events = api.event_types;
         if (!source?.on || !events) return;
