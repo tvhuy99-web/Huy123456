@@ -529,18 +529,105 @@
         const words = normalized(filterText);
         let renderedCount = 0;
 
+        const findExtensionForPanel = (panelItem) => {
+            if (!module || !names.length) return null;
+            const node = panelItem.node;
+            const rawId = clean(node.id).replace(/(_container|_settings|_block|_drawer|_panel)$/i, '');
+            const panelKeys = new Set([
+                normalized(rawId),
+                normalized(node.id),
+                normalized(node.dataset?.extension || node.dataset?.name || ''),
+                normalized(panelItem.title),
+            ].filter(k => k.length >= 2));
+
+            const candidates = names.map(extName => {
+                const manifest = module.getExtensionManifest(extName) || {};
+                const pieces = extName.split('/');
+                const short = pieces[pieces.length - 1];
+                const extKeys = [
+                    normalized(extName),
+                    normalized(short),
+                    normalized('third-party' + short),
+                    normalized(displayName(extName, manifest)),
+                ].filter(k => k.length >= 2);
+                return { name: extName, manifest, extKeys };
+            });
+
+            for (const cand of candidates) {
+                if (cand.extKeys.some(k => panelKeys.has(k))) return cand;
+            }
+            for (const cand of candidates) {
+                for (const pk of panelKeys) {
+                    if (pk.length < 3) continue;
+                    if (cand.extKeys.some(ek => ek.length >= 3 && (ek.includes(pk) || pk.includes(ek)))) {
+                        return cand;
+                    }
+                }
+            }
+            return null;
+        };
+
         if (filterMode === 'settings') {
             for (const item of domPanels) {
-                if (words && !normalized(item.title + ' ' + item.panelKey).includes(words)) continue;
-                const card = make('article', undefined, 'st-ex-card');
-                card.dataset.extensionName = item.panelKey;
+                const matched = findExtensionForPanel(item);
+                const extName = matched?.name || '';
+                const manifest = matched?.manifest || null;
+                if (words && !normalized(item.title + ' ' + item.panelKey + ' ' + extName).includes(words)) continue;
+                const disabled = extName ? disabledSet.has(extName) : false;
+                const external = extName.startsWith('third-party');
+
+                const card = make('article', undefined, disabled ? 'st-ex-card st-ex-card-disabled' : 'st-ex-card');
+                card.dataset.extensionName = extName || item.panelKey;
+
+                if (extName) {
+                    const toggle = make('input', undefined, 'st-ex-toggle');
+                    toggle.type = 'checkbox';
+                    toggle.setAttribute('role', 'switch');
+                    toggle.checked = !disabled;
+                    toggle.setAttribute('aria-label', `Bật/Tắt ${item.title}`);
+                    toggle.addEventListener('change', async () => {
+                        toggle.disabled = true;
+                        try {
+                            await toggleExtension(extName, disabled);
+                        } finally {
+                            toggle.disabled = false;
+                        }
+                    });
+                    card.append(toggle);
+                }
+
                 const heading = make('h4');
                 const title = button(item.title, () => {
-                    mode('detail', item.node, null, item.title);
+                    if (title.dataset.longPressed === '1') {
+                        title.dataset.longPressed = '0';
+                        return;
+                    }
+                    mode('detail', item.node, matched ? { name: extName, manifest } : null, item.title);
                 }, 'st-ex-entry-title');
-                title.setAttribute('aria-label', item.title);
+                title.setAttribute('aria-label', item.title + (disabled ? ', đã tắt' : ''));
+                title.setAttribute('aria-haspopup', 'menu');
                 heading.append(title);
                 card.append(heading);
+
+                if (matched) {
+                    const metaParts = [
+                        external ? 'Cài thêm' : '',
+                        clean(manifest?.version) ? 'v' + clean(manifest.version) : '',
+                        disabled ? 'Đã tắt' : '',
+                    ].filter(Boolean);
+                    if (metaParts.length) {
+                        const metadata = make('span', metaParts.join(' · '), 'st-ex-meta');
+                        metadata.setAttribute('aria-hidden', 'true');
+                        card.append(metadata);
+                    }
+                    bindLongPress(title, () => showEntryMenu(extName, manifest, title));
+                } else {
+                    bindLongPress(title, () => popup(item.title, [
+                        { label: 'Mở cài đặt tiện ích', run: () => mode('detail', item.node, null, item.title) },
+                        { label: 'Quản lý tiện ích', run: () => nativeManage('') },
+                    ], title));
+                }
+
                 fragment.append(card);
                 renderedCount++;
             }
