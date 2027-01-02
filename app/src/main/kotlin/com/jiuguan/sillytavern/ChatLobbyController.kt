@@ -64,7 +64,11 @@ class ChatLobbyController(
 
     private val adapter = LobbyAdapter(
         onTapSession = { session ->
-            onOpenChat(session.character.avatar, session.character.name, null, false, -1)
+            if (session.chats.size > 1) {
+                showChatHistoryPicker(session)
+            } else {
+                onOpenChat(session.character.avatar, session.character.name, session.latestChat?.fileName, false, -1)
+            }
         },
         onLongPressSession = { session -> showSessionActions(session) },
         onTapNewCharacter = { character -> openNewAdventureWithGreetingCheck(character, startNew = false) },
@@ -171,17 +175,13 @@ class ChatLobbyController(
             items.add("Xuất bản ghi trò chuyện (.jsonl)" to {
                 promptExportChat(ch, latest)
             })
-            val deleteLatestLabel = if (session.chats.size > 1) {
-                "Xóa cuộc trò chuyện gần nhất (còn ${session.chats.size} phiên)"
-            } else {
-                "Xóa cuộc trò chuyện gần nhất"
-            }
-            items.add(deleteLatestLabel to {
-                confirmDeleteChat(ch, latest)
-            })
             if (session.chats.size > 1) {
-                items.add("Xóa tất cả phiên trò chuyện (${session.chats.size} phiên)" to {
-                    confirmDeleteAllChats(ch, session.chats)
+                items.add("Xóa phiên trò chuyện (${session.chats.size} phiên)" to {
+                    showDeleteSessionsPicker(session)
+                })
+            } else {
+                items.add("Xóa cuộc trò chuyện" to {
+                    confirmDeleteChat(ch, latest)
                 })
             }
         }
@@ -203,7 +203,7 @@ class ChatLobbyController(
                 if (chat.lastMesDate.isNotBlank()) add(chat.lastMesDate)
                 if (chat.chatItems > 0) add("${chat.chatItems} tin nhắn")
             }.joinToString(" · ")
-            val header = "${idx + 1}. ${chat.fileId}"
+            val header = "Phiên ${idx + 1} · ${chat.fileId}"
             buildString {
                 append(header)
                 if (metaParts.isNotBlank()) append("\n").append(metaParts)
@@ -341,6 +341,91 @@ class ChatLobbyController(
                             Toast.makeText(context, "Không thể xóa phiên vì tệp vẫn tồn tại trên máy chủ.", Toast.LENGTH_LONG).show()
                         } else {
                             Toast.makeText(context, "Đã xóa phiên trò chuyện.", Toast.LENGTH_SHORT).show()
+                        }
+                        reloadLobby()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Lỗi xóa phiên: ${e.message}", Toast.LENGTH_LONG).show()
+                        loadingBar.visibility = View.GONE
+                    }
+                }
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun showDeleteSessionsPicker(session: CharacterLobbySession) {
+        val ch = session.character
+        val chats = session.chats
+        val labels = chats.mapIndexed { idx, chat ->
+            val metaParts = buildList {
+                if (chat.lastMesDate.isNotBlank()) add(chat.lastMesDate)
+                if (chat.chatItems > 0) add("${chat.chatItems} tin nhắn")
+            }.joinToString(" · ")
+            val preview = cleanPreviewText(chat.lastMes).take(60)
+            buildString {
+                append("Phiên ${idx + 1} · ${chat.fileId}")
+                if (metaParts.isNotBlank()) append("\n").append(metaParts)
+                if (preview.isNotBlank()) append("\n").append(preview)
+            }
+        }.toTypedArray()
+        val checked = BooleanArray(chats.size) { false }
+
+        AlertDialog.Builder(context)
+            .setTitle("Chọn phiên để xóa · ${ch.name}")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("Xóa đã chọn") { _, _ ->
+                val selected = chats.filterIndexed { index, _ -> checked[index] }
+                if (selected.isEmpty()) {
+                    Toast.makeText(context, "Chưa chọn phiên nào để xóa.", Toast.LENGTH_SHORT).show()
+                } else if (selected.size == 1) {
+                    confirmDeleteChat(ch, selected.first())
+                } else {
+                    confirmDeleteSelectedChats(ch, selected)
+                }
+            }
+            .setNeutralButton("Xóa tất cả") { _, _ ->
+                confirmDeleteAllChats(ch, chats)
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun confirmDeleteSelectedChats(character: CharacterSummary, selectedChats: List<ChatSessionSummary>) {
+        AlertDialog.Builder(context)
+            .setTitle("Xóa ${selectedChats.size} phiên đã chọn")
+            .setMessage("Xóa ${selectedChats.size} phiên trò chuyện đã chọn của ${character.name}? Hành động này không thể hoàn tác.")
+            .setPositiveButton("Xóa") { _, _ ->
+                scope.launch {
+                    loadingBar.visibility = View.VISIBLE
+                    try {
+                        for (chat in selectedChats) {
+                            onChatDeleted(character.avatar, chat.fileName)
+                        }
+                        delay(350)
+                        for (chat in selectedChats) {
+                            api.deleteCharacterChat(character.avatar, chat.fileName)
+                        }
+                        val targetKeys = selectedChats.flatMap { listOf(it.fileName, it.fileId) }.toSet()
+                        var remaining = api.listCharacterChats(character.avatar)
+                            .filter { it.fileName in targetKeys || it.fileId in targetKeys }
+                        if (remaining.isNotEmpty()) {
+                            for (chat in remaining) {
+                                onChatDeleted(character.avatar, chat.fileName)
+                            }
+                            delay(400)
+                            for (chat in remaining) {
+                                api.deleteCharacterChat(character.avatar, chat.fileName)
+                            }
+                            remaining = api.listCharacterChats(character.avatar)
+                                .filter { it.fileName in targetKeys || it.fileId in targetKeys }
+                        }
+                        val deletedCount = selectedChats.size - remaining.size
+                        if (remaining.isNotEmpty()) {
+                            Toast.makeText(context, "Đã xóa $deletedCount/${selectedChats.size} phiên; ${remaining.size} phiên vẫn còn trên máy chủ.", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(context, "Đã xóa ${selectedChats.size} phiên trò chuyện.", Toast.LENGTH_SHORT).show()
                         }
                         reloadLobby()
                     } catch (e: Exception) {

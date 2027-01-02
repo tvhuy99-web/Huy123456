@@ -358,6 +358,7 @@ class MainActivity : AppCompatActivity() {
         panelSettings.visibility = View.GONE
         webViewHost.visibility = View.VISIBLE
         chatToolbar.visibility = View.GONE
+        btnExitRawMode.text = if (mode == "raw") "Quay lại Card Studio" else "Quay lại Cài đặt"
         btnExitRawMode.visibility = View.VISIBLE
         mainTabs.visibility = if (mode == "raw") View.GONE else View.VISIBLE
         setWebViewMode(mode)
