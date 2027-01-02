@@ -328,9 +328,20 @@ class ChatLobbyController(
                     loadingBar.visibility = View.VISIBLE
                     try {
                         onChatDeleted(character.avatar, chat.fileName)
-                        delay(150)
+                        delay(350)
                         api.deleteCharacterChat(character.avatar, chat.fileName)
-                        Toast.makeText(context, "Đã xóa phiên trò chuyện.", Toast.LENGTH_SHORT).show()
+                        var remaining = api.listCharacterChats(character.avatar)
+                        if (remaining.any { it.fileName == chat.fileName || it.fileId == chat.fileId }) {
+                            onChatDeleted(character.avatar, chat.fileName)
+                            delay(400)
+                            api.deleteCharacterChat(character.avatar, chat.fileName)
+                            remaining = api.listCharacterChats(character.avatar)
+                        }
+                        if (remaining.any { it.fileName == chat.fileName || it.fileId == chat.fileId }) {
+                            Toast.makeText(context, "Không thể xóa phiên vì tệp vẫn tồn tại trên máy chủ.", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(context, "Đã xóa phiên trò chuyện.", Toast.LENGTH_SHORT).show()
+                        }
                         reloadLobby()
                     } catch (e: Exception) {
                         Toast.makeText(context, "Lỗi xóa phiên: ${e.message}", Toast.LENGTH_LONG).show()
@@ -351,9 +362,17 @@ class ChatLobbyController(
                     loadingBar.visibility = View.VISIBLE
                     try {
                         onChatDeleted(character.avatar, null)
-                        delay(150)
+                        delay(350)
                         for (chat in chats) {
                             api.deleteCharacterChat(character.avatar, chat.fileName)
+                        }
+                        val remaining = api.listCharacterChats(character.avatar)
+                        if (remaining.isNotEmpty()) {
+                            onChatDeleted(character.avatar, null)
+                            delay(400)
+                            for (chat in remaining) {
+                                api.deleteCharacterChat(character.avatar, chat.fileName)
+                            }
                         }
                         Toast.makeText(context, "Đã xóa toàn bộ ${chats.size} phiên trò chuyện.", Toast.LENGTH_SHORT).show()
                         reloadLobby()

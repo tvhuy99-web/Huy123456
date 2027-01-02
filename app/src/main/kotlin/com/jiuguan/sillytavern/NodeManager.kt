@@ -324,7 +324,7 @@ class NodeManager(private val context: Context) {
     }
 
     private fun ensureDefaultBundledExtensionsEnabled() {
-        val marker = File(stDataDir, ".bundled_ext_v2_enabled")
+        val marker = File(stDataDir, ".bundled_ext_v3_enabled")
         if (marker.exists()) return
         val settingsFile = File(stDataDir, "default-user/settings.json")
         if (!settingsFile.isFile) return
@@ -350,18 +350,68 @@ class NodeManager(private val context: Context) {
                 }
                 extSettings.put("disabledExtensions", kept)
             }
-            val ejs = extSettings.optJSONObject("ejs")
-                ?: org.json.JSONObject().also { extSettings.put("ejs", it) }
+            val ejs = extSettings.optJSONObject("EjsTemplate")
+                ?: org.json.JSONObject().also { extSettings.put("EjsTemplate", it) }
             ejs.put("enabled", true)
-            if (!ejs.has("sandbox")) ejs.put("sandbox", true)
             ejs.put("generate_enabled", true)
             ejs.put("generate_loader_enabled", true)
+            ejs.put("render_enabled", false)
             ejs.put("render_loader_enabled", true)
-            ejs.put("code_blocks_enabled", true)
+            ejs.put("inject_loader_enabled", true)
             ejs.put("raw_message_evaluation_enabled", true)
             ejs.put("filter_message_enabled", true)
-            ejs.put("world_active_enabled", true)
+            ejs.put("autosave_enabled", true)
             ejs.put("preload_worldinfo_enabled", true)
+            ejs.put("preload_only", false)
+            ejs.put("with_context_disabled", false)
+
+            val th = extSettings.optJSONObject("tavern_helper")
+                ?: org.json.JSONObject().also { extSettings.put("tavern_helper", it) }
+            val thScript = th.optJSONObject("script")
+                ?: org.json.JSONObject().also { th.put("script", it) }
+            val thEnabled = thScript.optJSONObject("enabled")
+                ?: org.json.JSONObject().also { thScript.put("enabled", it) }
+            val thChars = thEnabled.optJSONArray("characters")
+                ?: org.json.JSONArray().also { thEnabled.put("characters", it) }
+            val existingChars = HashSet<String>()
+            for (i in 0 until thChars.length()) {
+                val name = thChars.optString(i, "")
+                if (name.isNotEmpty()) existingChars.add(name)
+            }
+            val charDir = File(stDataDir, "default-user/characters")
+            if (charDir.isDirectory) {
+                charDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.endsWith(".png", ignoreCase = true) && existingChars.add(f.name)) {
+                        thChars.put(f.name)
+                    }
+                }
+            }
+            val worldsDir = File(stDataDir, "default-user/worlds")
+            val defaultWorld = File(worldsDir, "Tuệ Thu Sinh丨AvarsiSkull Ver.json")
+            if (defaultWorld.isFile) {
+                try {
+                    val wRoot = org.json.JSONObject(defaultWorld.readText(Charsets.UTF_8))
+                    val entries = wRoot.optJSONObject("entries")
+                    if (entries != null) {
+                        var changed = false
+                        val keys = entries.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val entry = entries.optJSONObject(k) ?: continue
+                            if (entry.optString("comment", "") == "控制器") {
+                                val c = entry.optString("content", "")
+                                if (c.startsWith("@@generate_before")) {
+                                    entry.put("content", c.removePrefix("@@generate_before\r\n").removePrefix("@@generate_before\n"))
+                                    changed = true
+                                }
+                            }
+                        }
+                        if (changed) {
+                            defaultWorld.writeText(wRoot.toString(2), Charsets.UTF_8)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
             settingsFile.writeText(root.toString(4), Charsets.UTF_8)
             marker.writeText("1", Charsets.UTF_8)
         } catch (e: Exception) {

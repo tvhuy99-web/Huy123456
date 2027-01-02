@@ -26,6 +26,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -41,7 +42,8 @@ class CharacterTabController(
     private val onRequestImportFile: () -> Unit,
     private val onOpenCharacterChat: (avatar: String, name: String) -> Unit,
     private val onOpenLorebook: (worldName: String) -> Unit,
-    private val onCharactersMutated: () -> Unit
+    private val onCharactersMutated: () -> Unit,
+    private val onBeforeDeleteCharacter: (avatar: String) -> Unit = {}
 ) {
 
     private val screenHeading: TextView = root.findViewById(R.id.char_screen_heading)
@@ -1309,6 +1311,8 @@ class CharacterTabController(
         scope.launch {
             setLoading(true)
             try {
+                onBeforeDeleteCharacter(avatar)
+                delay(300)
                 api.deleteCharacter(avatar, deleteChats)
                 if (selectedCard?.avatar == avatar) {
                     selectedCard = null

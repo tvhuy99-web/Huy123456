@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
@@ -141,7 +142,14 @@ public class GeminiWebTextPlugin extends Plugin {
     private void ensureView() {
         if (view != null) return;
         visible = readSavedVisibility();
-        view = new WebView(getActivity());
+        view = new WebView(getActivity()) {
+            @Override protected void onWindowVisibilityChanged(int visibility) {
+                super.onWindowVisibilityChanged(active != null ? View.VISIBLE : visibility);
+            }
+        };
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
         AiStudioWebViewPolicy.configure(view, false);
         view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         view.getSettings().setSupportMultipleWindows(false);

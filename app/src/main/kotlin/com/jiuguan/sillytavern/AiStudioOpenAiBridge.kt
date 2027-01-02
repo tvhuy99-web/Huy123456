@@ -25,9 +25,13 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 object AiStudioOpenAiBridge {
     const val PORT = 8009
+    private val activeGenerations = AtomicInteger(0)
+
+    fun isGenerating(): Boolean = activeGenerations.get() > 0
     const val AISTUDIO_BASE_URL = "http://127.0.0.1:$PORT/aistudio/v1"
     const val GEMINI_WEB_BASE_URL = "http://127.0.0.1:$PORT/gemini-web/v1"
     private const val PREFS_NAME = "web_providers_bridge"
@@ -174,6 +178,13 @@ object AiStudioOpenAiBridge {
 
     fun onPause() {
         if (pluginsAttached) {
+            aiStudioPlugin.dispatchPause()
+            geminiWebPlugin.dispatchPause()
+        }
+    }
+
+    fun onStop() {
+        if (pluginsAttached && isGenerating()) {
             aiStudioPlugin.dispatchPause()
             geminiWebPlugin.dispatchPause()
         }
@@ -532,6 +543,9 @@ object AiStudioOpenAiBridge {
             activeStreams[requestId] = streamSession
         }
 
+        if (activeGenerations.incrementAndGet() == 1) {
+            appContext?.let { NodeService.setGenerationActive(it, true) }
+        }
         try {
             val result = invokePlugin(
                 plugin,
@@ -572,6 +586,10 @@ object AiStudioOpenAiBridge {
             }
         } finally {
             if (stream) activeStreams.remove(requestId)
+            if (activeGenerations.decrementAndGet() <= 0) {
+                activeGenerations.set(0)
+                appContext?.let { NodeService.setGenerationActive(it, false) }
+            }
         }
     }
 

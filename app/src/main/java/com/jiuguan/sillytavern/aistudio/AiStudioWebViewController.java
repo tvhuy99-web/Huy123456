@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.net.http.SslError;
 import android.os.Build;
 import android.util.Log;
+import android.view.View;
 import android.webkit.ConsoleMessage;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
@@ -119,7 +120,14 @@ final class AiStudioWebViewController {
 
     void createSessionIfNeeded() {
         if (sessionWebView == null) {
-            sessionWebView = new WebView(activitySupplier.get());
+            sessionWebView = new WebView(activitySupplier.get()) {
+                @Override protected void onWindowVisibilityChanged(int visibility) {
+                    super.onWindowVisibilityChanged(isGenerationActive.getAsBoolean() ? View.VISIBLE : visibility);
+                }
+            };
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                sessionWebView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            }
             try {
                 AiStudioWebViewPolicy.configure(sessionWebView, false);
                 sessionWebView.setWebViewClient(new WebViewClient() {

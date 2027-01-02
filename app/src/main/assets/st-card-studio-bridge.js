@@ -449,10 +449,14 @@
             const deletedId = String(deletedFileName || '').trim().replace(/\.jsonl$/i, '');
             const currentId = String(mod.getCurrentChatId?.() || active.chat || '').trim().replace(/\.jsonl$/i, '');
             if (!deletedId || !currentId || deletedId === currentId) {
+                if (typeof mod.clearChat === 'function') {
+                    await mod.clearChat({ clearData: true });
+                }
                 if (typeof mod.closeCurrentChat === 'function') {
                     await mod.closeCurrentChat();
-                } else if (typeof mod.clearChat === 'function') {
-                    await mod.clearChat({ clearData: true });
+                }
+                if (deletedId && mod.eventSource && mod.event_types?.CHAT_DELETED) {
+                    try { await mod.eventSource.emit(mod.event_types.CHAT_DELETED, deletedId); } catch (_) {}
                 }
                 if (typeof mod.getCharacters === 'function') {
                     await mod.getCharacters();

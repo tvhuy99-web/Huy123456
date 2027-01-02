@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
@@ -189,7 +190,11 @@ class MainActivity : AppCompatActivity() {
                 selectMainTab(MainTab.LOREBOOKS)
                 lorebookController.openBookByName(worldName)
             },
-            onCharactersMutated = { callBridge("window.__stCardStudioBridge?.syncCharacters();") }
+            onCharactersMutated = { callBridge("window.__stCardStudioBridge?.syncCharacters();") },
+            onBeforeDeleteCharacter = { avatar ->
+                val avJson = JSONObject.quote(avatar)
+                callBridge("window.__stCardStudioBridge?.closeChatIfMatching($avJson, '');")
+            }
         )
 
         lorebookController = LorebookTabController(
@@ -756,6 +761,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
         webView.addJavascriptInterface(DownloadInterface(), "AndroidDownload")
         webView.addJavascriptInterface(AndroidDiagnosticsBridge(applicationContext), "STAndroidDiagnostics")
         webView.addJavascriptInterface(CardStudioHostInterface(), "STCardStudioHost")
@@ -1380,9 +1388,24 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         activityResumed = false
         AiStudioOpenAiBridge.onPause()
-        if (!backgroundGenerationActive) {
+        val keepAlive = backgroundGenerationActive || AiStudioOpenAiBridge.isGenerating()
+        if (keepAlive) {
+            webView.onResume()
+            webView.resumeTimers()
+            webViewSuspended = false
+        } else {
             webView.onPause()
             webViewSuspended = true
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (backgroundGenerationActive || AiStudioOpenAiBridge.isGenerating()) {
+            AiStudioOpenAiBridge.onStop()
+            webView.onResume()
+            webView.resumeTimers()
+            webViewSuspended = false
         }
     }
 
