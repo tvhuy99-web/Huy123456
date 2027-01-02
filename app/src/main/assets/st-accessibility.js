@@ -436,6 +436,176 @@
     }
   }
   let scheduled = false;
+
+  const CHOICE_RE = /\[CHOICE\s*:\s*(?:["“”]([^\n]+?)["“”]|([^\]\n]+?))\s*\]/gi;
+  let choiceStyleInjected = false;
+
+  function ensureChoiceStyles() {
+    if (choiceStyleInjected || document.getElementById('st-choice-styles')) return;
+    choiceStyleInjected = true;
+    const style = document.createElement('style');
+    style.id = 'st-choice-styles';
+    style.textContent = `
+      .st-choice-box {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(148, 163, 184, 0.25);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .st-choice-heading {
+        margin: 0 0 2px 0;
+        font-size: 0.92em;
+        font-weight: 700;
+        opacity: 0.85;
+      }
+      .st-choice-btn {
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        background: rgba(15, 23, 42, 0.72);
+        color: #f8fafc;
+        text-align: left;
+        font: inherit;
+        line-height: 1.4;
+        cursor: pointer;
+        white-space: normal;
+        word-break: break-word;
+      }
+      .st-choice-btn:active, .st-choice-btn:focus-visible {
+        background: rgba(14, 116, 144, 0.55);
+        outline: 2px solid #38bdf8;
+        outline-offset: 1px;
+      }
+      .st-choice-btn:disabled {
+        opacity: 0.55;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function extractChoicesFromText(raw) {
+    const out = [];
+    if (!raw || !/\[CHOICE\s*:/i.test(raw)) return out;
+    CHOICE_RE.lastIndex = 0;
+    let m;
+    while ((m = CHOICE_RE.exec(raw)) !== null) {
+      const value = clean((m[1] || m[2] || '').replace(/^["“”]+|["“”]+$/g, ''));
+      if (value && !out.includes(value)) out.push(value);
+    }
+    return out;
+  }
+
+  function sendChoiceMessage(choiceText, container) {
+    const stopBtn = document.getElementById('mes_stop');
+    if (stopBtn) {
+      const style = window.getComputedStyle(stopBtn);
+      if (style.display !== 'none' && style.visibility !== 'hidden') return;
+    }
+    const textarea = document.getElementById('send_textarea');
+    const sendBtn = document.getElementById('send_but');
+    if (!textarea || !sendBtn) return;
+    if (container) {
+      for (const b of container.querySelectorAll('.st-choice-btn')) b.disabled = true;
+      setTimeout(() => {
+        for (const b of container.querySelectorAll('.st-choice-btn')) b.disabled = false;
+      }, 1500);
+    }
+    textarea.value = choiceText;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    textarea.dispatchEvent(new Event('change', { bubbles: true }));
+    setTimeout(() => {
+      if (textarea.value === choiceText) sendBtn.click();
+    }, 35);
+  }
+
+  function stripChoiceTextNodes(rootEl) {
+    const blocks = Array.from(rootEl.querySelectorAll('p, li'));
+    for (const block of blocks) {
+      if (block.closest('.st-choice-box')) continue;
+      const text = block.textContent || '';
+      if (!/\[CHOICE\s*:/i.test(text)) continue;
+      const remainder = text.replace(CHOICE_RE, '').replace(/\s+/g, '').trim();
+      if (!remainder) {
+        block.style.display = 'none';
+        setAttr(block, 'aria-hidden', 'true');
+        block.dataset.stChoiceHidden = '1';
+      } else {
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        let n;
+        while ((n = walker.nextNode())) nodes.push(n);
+        for (const tn of nodes) {
+          if (/\[CHOICE\s*:/i.test(tn.nodeValue || '')) {
+            tn.nodeValue = (tn.nodeValue || '').replace(CHOICE_RE, '').replace(/\n{2,}/g, '\n');
+          }
+        }
+      }
+    }
+    const directWalker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    const directNodes = [];
+    let dn;
+    while ((dn = directWalker.nextNode())) {
+      if (dn.parentElement && (dn.parentElement.closest('.st-choice-box') || dn.parentElement.closest('[data-st-choice-hidden="1"]'))) continue;
+      if (/\[CHOICE\s*:/i.test(dn.nodeValue || '')) directNodes.push(dn);
+    }
+    for (const tn of directNodes) {
+      tn.nodeValue = (tn.nodeValue || '').replace(CHOICE_RE, '').trim();
+    }
+  }
+
+  function enhanceChoiceButtons() {
+    const chat = document.getElementById('chat');
+    if (!chat) return;
+    const aiMessages = chat.querySelectorAll('.mes[is_user="false"] .mes_text');
+    for (const mesText of aiMessages) {
+      if (mesText.querySelector('.edit_textarea')) continue;
+      const existingBox = mesText.querySelector(':scope > .st-choice-box');
+      const existingChoices = existingBox?.dataset?.stChoices
+        ? existingBox.dataset.stChoices.split('\u001f').filter(Boolean)
+        : [];
+      const found = extractChoicesFromText(mesText.textContent || '');
+      const merged = existingChoices.slice();
+      for (const item of found) {
+        if (!merged.includes(item)) merged.push(item);
+      }
+      if (!merged.length) continue;
+
+      ensureChoiceStyles();
+      if (found.length) stripChoiceTextNodes(mesText);
+
+      const sig = merged.join('\u001f');
+      if (existingBox && existingBox.dataset.stChoices === sig) continue;
+
+      const box = existingBox || document.createElement('div');
+      box.className = 'st-choice-box';
+      box.setAttribute('role', 'region');
+      box.setAttribute('aria-label', 'Gợi ý hành động');
+      box.dataset.stChoices = sig;
+      box.replaceChildren();
+
+      const heading = document.createElement('h4');
+      heading.className = 'st-choice-heading';
+      heading.textContent = 'Gợi ý hành động';
+      box.appendChild(heading);
+
+      merged.forEach((choiceText) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'st-choice-btn';
+        btn.textContent = choiceText;
+        btn.addEventListener('click', () => sendChoiceMessage(choiceText, box));
+        box.appendChild(btn);
+      });
+
+      if (!existingBox) mesText.appendChild(box);
+    }
+  }
+
   function schedule() {
     if (scheduled) return;
     scheduled = true;
@@ -443,6 +613,7 @@
       scheduled = false;
       scan();
       markKeyboardActions();
+      enhanceChoiceButtons();
     }, 120);
   }
   schedule();
