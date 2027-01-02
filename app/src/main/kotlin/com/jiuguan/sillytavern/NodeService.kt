@@ -19,23 +19,47 @@ class NodeService : Service() {
     companion object {
         private const val TAG = "NodeService"
         private const val NOTIFICATION_ID = 1001
+        private const val NOTIFICATION_ID_DONE = 1002
         private const val CHANNEL_ID = "sillytavern_service"
+        private const val CHANNEL_ID_DONE = "sillytavern_generation_done"
 
         private const val ACTION_START = "com.jiuguan.sillytavern.START"
         private const val ACTION_STOP = "com.jiuguan.sillytavern.STOP"
         private const val ACTION_GENERATION_STATE = "com.jiuguan.sillytavern.GENERATION_STATE"
         private const val WAKE_LOCK_TIMEOUT_MS = 15 * 60 * 1000L
+        private const val STALE_GENERATION_MS = 90_000L
+
+        @Volatile
+        private var isAppForeground = true
+
+        fun setAppForeground(context: Context, foreground: Boolean) {
+            isAppForeground = foreground
+            if (foreground) {
+                try {
+                    val manager = context.getSystemService(NotificationManager::class.java)
+                    manager?.cancel(NOTIFICATION_ID_DONE)
+                } catch (_: Exception) {
+                }
+            }
+        }
 
         /** Refresh background generation protection while the server is running. */
-        fun setGenerationActive(context: Context, active: Boolean) {
+        fun setGenerationActive(
+            context: Context,
+            active: Boolean,
+            source: String = "webview",
+            completed: Boolean = false
+        ) {
             if (!isRunning) return
             try {
-                context.startService(Intent(context,NodeService::class.java).apply {
-                    action=ACTION_GENERATION_STATE
-                    putExtra("generating",active)
+                context.startService(Intent(context, NodeService::class.java).apply {
+                    action = ACTION_GENERATION_STATE
+                    putExtra("generating", active)
+                    putExtra("source", source)
+                    putExtra("completed", completed)
                 })
             } catch (error: Exception) {
-                Log.w(TAG,"Unable to deliver generation status",error)
+                Log.w(TAG, "Unable to deliver generation status", error)
             }
         }
 
@@ -87,28 +111,45 @@ class NodeService : Service() {
     private var startupJob: Job? = null
     private var generationWakeLock: PowerManager.WakeLock? = null
     private var generating = false
+    private var webViewGenerating = false
+    private var bridgeGenerating = false
+    private var lastGenerationHeartbeatMs = 0L
 
-    private fun setGenerationState(active: Boolean) {
-        if (active && isRunning) {
+    private fun setGenerationState(active: Boolean, source: String = "all", completed: Boolean = false) {
+        when (source) {
+            "webview" -> webViewGenerating = active
+            "bridge" -> bridgeGenerating = active
+            else -> {
+                webViewGenerating = active
+                bridgeGenerating = active
+            }
+        }
+        val shouldBeActive = isRunning && (webViewGenerating || bridgeGenerating)
+        if (shouldBeActive) {
+            lastGenerationHeartbeatMs = System.currentTimeMillis()
             val lock = generationWakeLock ?: run {
                 val power = getSystemService(Context.POWER_SERVICE) as PowerManager
                 power.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
                     "${packageName}:SillyTavernGeneration"
-                ).apply {setReferenceCounted(false)}.also { generationWakeLock=it }
+                ).apply { setReferenceCounted(false) }.also { generationWakeLock = it }
             }
-            // Time-bounded, refreshed by STREAM_TOKEN_RECEIVED events.
-            // A lost WebView cannot hold a lock indefinitely.
             lock.acquire(WAKE_LOCK_TIMEOUT_MS)
             if (!generating) {
-                generating=true
+                generating = true
+                cancelCompletionNotification()
                 updateNotification("AI đang tạo phản hồi, có thể dùng ứng dụng khác")
             }
         } else {
-            if (generationWakeLock?.isHeld==true) generationWakeLock?.release()
+            if (generationWakeLock?.isHeld == true) generationWakeLock?.release()
             if (generating) {
-                generating=false
-                if (isRunning) updateNotification("SillyTavern đang chạy")
+                generating = false
+                if (isRunning) {
+                    updateNotification("SillyTavern đang chạy")
+                    if (completed && !isAppForeground) {
+                        showCompletionNotification()
+                    }
+                }
             }
         }
     }
@@ -128,7 +169,10 @@ class NodeService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_GENERATION_STATE -> {
-                setGenerationState(intent?.getBooleanExtra("generating",false)==true)
+                val active = intent.getBooleanExtra("generating", false)
+                val source = intent.getStringExtra("source") ?: "webview"
+                val completed = intent.getBooleanExtra("completed", false)
+                setGenerationState(active, source, completed)
                 return START_STICKY
             }
             else -> {
@@ -198,7 +242,13 @@ class NodeService : Service() {
         watchdogJob?.cancel()
         watchdogJob = serviceScope.launch {
             while (isActive) {
-                delay(5000) // Check every 5 seconds
+                delay(5000)
+                if (generating && !bridgeGenerating && !AiStudioOpenAiBridge.isGenerating()
+                    && lastGenerationHeartbeatMs > 0L
+                    && System.currentTimeMillis() - lastGenerationHeartbeatMs > STALE_GENERATION_MS
+                ) {
+                    setGenerationState(false, source = "all", completed = false)
+                }
                 if (!nodeManager.isProcessAlive()) {
                     Log.w(TAG, "Node.js process died, restarting...")
                     DiagnosticStore.record(applicationContext, "error", "node",
@@ -233,8 +283,48 @@ class NodeService : Service() {
                 description = "Máy chủ SillyTavern hoạt động khi chuyển ứng dụng"
                 setShowBadge(false)
             }
+            val doneChannel = NotificationChannel(
+                CHANNEL_ID_DONE,
+                "Hoàn thành phản hồi AI",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Thông báo khi AI đã tạo xong phản hồi ở chế độ nền"
+            }
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(doneChannel)
+        }
+    }
+
+    private fun showCompletionNotification() {
+        try {
+            val openIntent = Intent(this, LauncherActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val openPending = PendingIntent.getActivity(
+                this, 2, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID_DONE)
+                .setContentTitle("SillyTavern")
+                .setContentText("AI đã hoàn thành phản hồi")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setAutoCancel(true)
+                .setContentIntent(openPending)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID_DONE, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to show completion notification", e)
+        }
+    }
+
+    private fun cancelCompletionNotification() {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.cancel(NOTIFICATION_ID_DONE)
+        } catch (_: Exception) {
         }
     }
 

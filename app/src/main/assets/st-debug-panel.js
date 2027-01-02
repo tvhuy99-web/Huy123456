@@ -377,6 +377,43 @@
         return matched;
     }
 
+    function inferPromptTitle(text) {
+        const trimmed = String(text || '').trim();
+        if (!trimmed) return '';
+        const xmlMatch = trimmed.match(/^<([A-Za-z0-9_.\u00C0-\u024F\u1E00-\u1EFF\u4E00-\u9FFF -]{2,48})>/);
+        if (xmlMatch) return xmlMatch[1].trim();
+        return '';
+    }
+
+    function splitDepthSubSections(text, activatedEntries) {
+        if (!text) return [];
+        const parts = [];
+        let residual = text;
+        if (Array.isArray(activatedEntries) && activatedEntries.length) {
+            for (const entry of activatedEntries) {
+                const body = String(entry?.content || '').trim();
+                if (!body || body.length < 4) continue;
+                const head = body.slice(0, 80);
+                const fullIdx = residual.indexOf(body);
+                const hitIdx = fullIdx >= 0 ? fullIdx : residual.indexOf(head);
+                if (hitIdx >= 0) {
+                    const before = residual.slice(0, hitIdx).trim();
+                    if (before) parts.push(before);
+                    const keys = Array.isArray(entry.key) ? entry.key.filter(Boolean).join(', ') : '';
+                    const label = String(entry.comment || keys || ('UID ' + (entry.uid ?? '?'))).trim();
+                    const book = entry.world ? ('[' + entry.world + '] ') : '';
+                    const mode = entry.constant ? 'Hằng số' : ('Từ khóa: ' + (keys || '—'));
+                    const sliceLen = fullIdx >= 0 ? body.length : (residual.length - hitIdx);
+                    const actualBody = residual.slice(hitIdx, hitIdx + sliceLen).trim();
+                    parts.push(book + label + ' (' + mode + ')\n' + actualBody);
+                    residual = residual.slice(hitIdx + sliceLen).trim();
+                }
+            }
+        }
+        if (residual.trim()) parts.push(residual.trim());
+        return parts.length ? parts : [text];
+    }
+
     function normalizeRequest(detail) {
         const messages = Array.isArray(detail.messages) ? detail.messages : [];
         const activatedWI = Array.isArray(detail.worldInfo) ? detail.worldInfo : [];
@@ -384,7 +421,6 @@
         const sections = [];
         let remaining = MAX_PROMPT;
         const roles = {};
-        const matchedWIContent = new Set();
 
         if (typeof detail.prompt === 'string' && detail.prompt.trim() && messages.length === 0) {
             const text = limitText(detail.prompt, Math.min(remaining, 180000));
@@ -399,40 +435,116 @@
             });
         }
 
-        messages.slice(0, 300).forEach((message, idx) => {
+        const sliced = messages.slice(0, 300);
+        const hasMetaChatFlag = promptMeta.length === sliced.length && promptMeta.some(m => m && m.isChatHistory);
+        let firstFallbackChat = -1;
+        let lastFallbackChat = -1;
+        if (!hasMetaChatFlag) {
+            sliced.forEach((m, i) => {
+                const r = String(m?.role || '');
+                if (r === 'user' || r === 'assistant') {
+                    if (firstFallbackChat < 0) firstFallbackChat = i;
+                    lastFallbackChat = i;
+                }
+            });
+        }
+
+        const prepared = [];
+        sliced.forEach((message, idx) => {
             if (remaining <= 0) return;
             const role = cut(message?.role || 'unknown', 30);
-            roles[role] = (roles[role] || 0) + 1;
             const parsed = contentParts(message?.content);
             const text = limitText(parsed.text, Math.min(remaining, 180000));
             remaining -= text.length;
+            const metaItem = promptMeta[idx] || null;
+            const inChat = hasMetaChatFlag
+                ? Boolean(metaItem?.isChatHistory)
+                : (firstFallbackChat >= 0 && idx >= firstFallbackChat && idx <= lastFallbackChat);
+            prepared.push({ message, idx, role, parsed, text, metaItem, inChat });
+        });
 
-            const metaItem = promptMeta[idx];
-            const metaId = metaItem?.identifier || message?.identifier || '';
-            const explicitName = (typeof message?.name === 'string' && message.name.trim())
-                ? cut(message.name, 80)
-                : (metaItem?.name || identifierName[metaId] || '');
+        const pushPresetSection = (item) => {
+            roles[item.role] = (roles[item.role] || 0) + 1;
+            const metaId = item.metaItem?.identifier || item.message?.identifier || '';
+            const explicitName = (typeof item.message?.name === 'string' && item.message.name.trim())
+                ? cut(item.message.name, 80)
+                : (item.metaItem?.name || identifierName[metaId] || inferPromptTitle(item.text) || '');
             const displayName = explicitName
                 ? explicitName
-                : ((roleName[role] || role) + ' #' + roles[role]);
-
-            const wiSubs = matchWorldInfoSubSections(text, activatedWI);
-            if (wiSubs.length > 0) {
-                wiSubs.forEach(s => matchedWIContent.add(s));
-            }
+                : ((roleName[item.role] || item.role) + ' #' + roles[item.role]);
+            const wiSubs = matchWorldInfoSubSections(item.text, activatedWI);
             const subSections = wiSubs.length > 0
                 ? wiSubs
-                : (parsed.parts.length > 1 ? parsed.parts : []);
-
+                : (item.parsed.parts.length > 1 ? item.parsed.parts : []);
             sections.push({
                 id: 'msg-' + sections.length,
                 name: displayName,
-                role,
-                content: text,
+                role: item.role,
+                content: item.text,
                 subSections,
                 listMode: false,
             });
-        });
+        };
+
+        let chatGroupEmitted = false;
+        const chatItems = prepared.filter(p => p.inChat);
+        const emitChatAndDepthSections = () => {
+            if (chatGroupEmitted || !chatItems.length) return;
+            chatGroupEmitted = true;
+            const isRealTurn = (p) => !p.metaItem?.injected && (p.role === 'user' || p.role === 'assistant');
+            const totalTurns = chatItems.filter(isRealTurn).length;
+            let seenTurns = 0;
+            const chatRoleCounts = {};
+            const chatSubSections = [];
+            const depthMap = new Map();
+
+            for (const p of chatItems) {
+                if (isRealTurn(p)) {
+                    seenTurns += 1;
+                    chatRoleCounts[p.role] = (chatRoleCounts[p.role] || 0) + 1;
+                    const turnLabel = (roleName[p.role] || p.role) + ' #' + chatRoleCounts[p.role];
+                    chatSubSections.push(turnLabel + '\n' + p.text);
+                } else {
+                    const depth = Math.max(0, totalTurns - seenTurns);
+                    if (!depthMap.has(depth)) depthMap.set(depth, []);
+                    const pieces = splitDepthSubSections(p.text, activatedWI);
+                    depthMap.get(depth).push(...pieces);
+                }
+            }
+
+            if (chatSubSections.length > 0) {
+                sections.push({
+                    id: 'chat-history-group',
+                    name: 'Lịch sử trò chuyện',
+                    role: 'chat_history',
+                    content: chatSubSections.join('\n\n'),
+                    subSections: chatSubSections,
+                    listMode: false,
+                });
+            }
+
+            const depths = Array.from(depthMap.keys()).sort((a, b) => b - a);
+            for (const depth of depths) {
+                const depthSubs = depthMap.get(depth) || [];
+                if (!depthSubs.length) continue;
+                sections.push({
+                    id: 'depth-' + depth,
+                    name: 'Độ sâu ' + depth,
+                    role: 'system',
+                    content: depthSubs.join('\n\n'),
+                    subSections: depthSubs.length > 1 ? depthSubs : [],
+                    listMode: false,
+                });
+            }
+        };
+
+        for (const item of prepared) {
+            if (item.inChat) {
+                emitChatAndDepthSections();
+            } else {
+                pushPresetSection(item);
+            }
+        }
 
         if (activatedWI.length > 0) {
             const allWiSubs = activatedWI.map(entry => {
@@ -989,7 +1101,52 @@
         }).catch(() => {});
     }
 
+    let openaiModule = null;
+    function buildPromptMetaFromManager(pm, chatArray) {
+        if (!pm?.messages?.collection || !Array.isArray(pm.messages.collection)) return null;
+        const flat = [];
+        const resolveName = (id) => {
+            if (!id) return '';
+            try {
+                const p = typeof pm.getPromptById === 'function' ? pm.getPromptById(id) : null;
+                if (p?.name && String(p.name).trim()) return String(p.name).trim();
+            } catch (_) {}
+            return identifierName[id] || '';
+        };
+        const walkItem = (msg, parentId) => {
+            if (!msg) return;
+            if (Array.isArray(msg.collection)) {
+                const cid = msg.identifier || parentId || '';
+                for (const child of msg.collection) walkItem(child, cid);
+                return;
+            }
+            if (!msg.content && !msg.tool_calls) return;
+            const id = msg.identifier || '';
+            const isChatHistory = parentId === 'chatHistory' || /^chatHistory-\d+$/i.test(id);
+            const name = isChatHistory
+                ? ''
+                : (resolveName(id) || (parentId && parentId !== 'chatHistory' ? resolveName(parentId) : ''));
+            flat.push({
+                identifier: id,
+                parentId: parentId || '',
+                name,
+                role: msg.role || '',
+                isChatHistory,
+                injected: Boolean(msg.injected),
+            });
+        };
+        for (const item of pm.messages.collection) {
+            walkItem(item, '');
+        }
+        if (Array.isArray(chatArray) && flat.length === chatArray.length) return flat;
+        return null;
+    }
+
     function attachSillyTavernHooks() {
+        import(new URL('scripts/openai.js', document.baseURI).href)
+            .then(m => { openaiModule = m; })
+            .catch(() => {});
+
         getScriptModule().then(mod => {
             const events = mod.eventSource;
             const types = mod.event_types;
@@ -1031,10 +1188,13 @@
             if (types.CHAT_COMPLETION_PROMPT_READY) {
                 events.on(types.CHAT_COMPLETION_PROMPT_READY, eventData => {
                     if (eventData && Array.isArray(eventData.chat)) {
-                        state.pendingPromptMeta = eventData.chat.map(item => ({
+                        const fromManager = buildPromptMetaFromManager(openaiModule?.promptManager, eventData.chat);
+                        state.pendingPromptMeta = fromManager || eventData.chat.map(item => ({
                             identifier: item?.identifier || '',
                             name: item?.name || '',
                             role: item?.role || '',
+                            isChatHistory: false,
+                            injected: false,
                         }));
                     }
                 });

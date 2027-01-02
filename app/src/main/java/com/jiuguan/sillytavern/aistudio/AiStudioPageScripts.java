@@ -3,9 +3,9 @@ package com.jiuguan.sillytavern.aistudio;
 final class AiStudioPageScripts {
     static final String INSTALL_JS = """
         (function() {
-          if (window.__STS_AI_TEXT_V2__?.version === 6) return "ready";
+          if (window.__STS_AI_TEXT_V2__?.version === 7) return "ready";
           const S = {
-            version: 6, submitted: false, clicked: false, lastSubmitAt: 0,
+            version: 7, submitted: false, clicked: false, lastSubmitAt: 0,
             walk() {
               const out=[], todo=[document.documentElement], seen=new Set();
               let shadows=0, frames=0;
@@ -49,6 +49,17 @@ final class AiStudioPageScripts {
             answerExclusions: 'ms-thought-chunk,ms-thinking-content,.thought-container,.thought-panel,.thinking-summary,.thought-summary,[data-testid*="thinking-summary"],[data-testid*="thought-summary"],ms-agent-activity-steps,ms-function-call-chunk,ms-function-response-chunk,ms-grounding-sources,ms-chat-turn-options,.actions-container,.turn-footer,pre,code',
             isAnswerNode(node) {
               return !node.closest?.(this.answerExclusions);
+            },
+            cleanFallbackText(container) {
+              if(!container)return '';
+              const scope=container.querySelector?.('.turn-content')||container;
+              const copy=scope.cloneNode(true);
+              const junk='ms-thought-chunk,ms-thinking-content,.thought-container,.thought-panel,.thinking-summary,.thought-summary,[data-testid*="thinking"],[data-testid*="thought"],ms-agent-activity-steps,ms-function-call-chunk,ms-function-response-chunk,ms-grounding-sources,ms-chat-turn-options,.actions-container,.turn-footer,.turn-header,[class*="turn-options"],[class*="turn-meta"],[class*="timestamp"],[class*="duration"],button,mat-icon,svg,[aria-hidden="true"],script,style,template';
+              copy.querySelectorAll(junk).forEach(el=>el.remove());
+              const value=String(copy.textContent||'').trim();
+              if(!value)return '';
+              if(/^(?:model|thinking[….]*|thought(?:\\s+for\\s+[\\d.]+s)?|đang suy nghĩ[….]*|more_vert|\\d{1,2}:\\d{2}\\s*(?:am|pm)?|\\d+(?:\\.\\d+)?s|·|\\s)+$/i.test(value))return '';
+              return value;
             },
             panels(container) {
               if(!container?.querySelectorAll||!container.ownerDocument)return [];
@@ -255,7 +266,7 @@ final class AiStudioPageScripts {
                     for(let ancestor=node.parentElement;ancestor&&ancestor!==container;ancestor=ancestor.parentElement)if(membership.has(ancestor))return false;
                     return true;
                   }).map(node=>String(node.innerText||node.textContent||'').trim()).filter(Boolean);
-                  const value=(output.length?output.join('\\n'):String(container.innerText||container.textContent||'')).trim();
+                  const value=(output.length?output.join('\\n'):this.cleanFallbackText(container)).trim();
                   if(value){answer=value;method=selector;count=containers.length;this.responseRoot=container;sourceRoot=root;return;}
                 }
                 const nodes=root.querySelectorAll('ms-cmark-node');
@@ -264,7 +275,7 @@ final class AiStudioPageScripts {
                   if(!turn||!this.isAnswerNode(node))continue;
                   const container=turn.querySelector('.chat-turn-container')||turn;
                   if(!/model/i.test(String(turn.className||'')+' '+String(container.className||'')))continue;
-                  const value=String(container.innerText||container.textContent||'').trim();
+                  const value=this.cleanFallbackText(container);
                   if(value){answer=value;method='ms-cmark-node/model-turn';count=1;this.responseRoot=container;sourceRoot=root;return;}
                 }
               };

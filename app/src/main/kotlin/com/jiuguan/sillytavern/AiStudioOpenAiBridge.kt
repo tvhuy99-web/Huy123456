@@ -65,7 +65,6 @@ object AiStudioOpenAiBridge {
         val onAbort: () -> Unit
     ) {
         private val writeLock = Any()
-        private var lastText = ""
         private var lastReasoning = ""
         @Volatile
         var closed = false
@@ -73,28 +72,25 @@ object AiStudioOpenAiBridge {
         fun sendProgress(fullText: String, fullReasoning: String) {
             synchronized(writeLock) {
                 if (closed) return
-                val textDelta = computeTextDelta(lastText, fullText, isFinal = false)
                 val reasoningDelta = computeDelta(lastReasoning, fullReasoning)
-                if (textDelta.isNotEmpty()) lastText = fullText
-                if (reasoningDelta.isNotEmpty()) lastReasoning = fullReasoning
-                if (textDelta.isEmpty() && reasoningDelta.isEmpty()) return
-                val delta = JSONObject()
-                if (textDelta.isNotEmpty()) delta.put("content", textDelta)
-                if (reasoningDelta.isNotEmpty()) delta.put("reasoning_content", reasoningDelta)
-                writeChunk(delta, null)
+                if (reasoningDelta.isNotEmpty()) {
+                    lastReasoning = fullReasoning
+                    val delta = JSONObject().put("reasoning_content", reasoningDelta)
+                    writeChunk(delta, null)
+                } else {
+                    writeRaw(": keep-alive\n\n")
+                }
             }
         }
 
         fun finish(finalText: String, finalReasoning: String) {
             synchronized(writeLock) {
                 if (closed) return
-                val textDelta = computeTextDelta(lastText, finalText, isFinal = true)
                 val reasoningDelta = computeDelta(lastReasoning, finalReasoning)
-                if (textDelta.isNotEmpty() || reasoningDelta.isNotEmpty()) {
-                    if (textDelta.isNotEmpty()) lastText = finalText
+                if (finalText.isNotEmpty() || reasoningDelta.isNotEmpty()) {
                     if (reasoningDelta.isNotEmpty()) lastReasoning = finalReasoning
                     val delta = JSONObject()
-                    if (textDelta.isNotEmpty()) delta.put("content", textDelta)
+                    if (finalText.isNotEmpty()) delta.put("content", finalText)
                     if (reasoningDelta.isNotEmpty()) delta.put("reasoning_content", reasoningDelta)
                     writeChunk(delta, null)
                 }
@@ -102,16 +98,6 @@ object AiStudioOpenAiBridge {
                 writeRaw("data: [DONE]\n\n")
                 closed = true
             }
-        }
-
-        private fun computeTextDelta(previous: String, current: String, isFinal: Boolean): String {
-            if (current.isEmpty() || current == previous) return ""
-            if (previous.isEmpty()) return current
-            if (current.startsWith(previous)) return current.substring(previous.length)
-            if (isFinal || current.length >= previous.length + 120) {
-                return "\n\n" + current
-            }
-            return ""
         }
 
         fun fail(message: String) {
@@ -544,8 +530,9 @@ object AiStudioOpenAiBridge {
         }
 
         if (activeGenerations.incrementAndGet() == 1) {
-            appContext?.let { NodeService.setGenerationActive(it, true) }
+            appContext?.let { NodeService.setGenerationActive(it, true, source = "bridge") }
         }
+        var succeeded = false
         try {
             val result = invokePlugin(
                 plugin,
@@ -553,6 +540,7 @@ object AiStudioOpenAiBridge {
                 args,
                 600
             )
+            succeeded = true
             val text = result.optString("text", "")
             val reasoning = result.optString("reasoning", "")
             if (stream && streamSession != null) {
@@ -588,7 +576,7 @@ object AiStudioOpenAiBridge {
             if (stream) activeStreams.remove(requestId)
             if (activeGenerations.decrementAndGet() <= 0) {
                 activeGenerations.set(0)
-                appContext?.let { NodeService.setGenerationActive(it, false) }
+                appContext?.let { NodeService.setGenerationActive(it, false, source = "bridge", completed = succeeded) }
             }
         }
     }

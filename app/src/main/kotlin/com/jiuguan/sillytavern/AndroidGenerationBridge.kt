@@ -21,7 +21,7 @@ class AndroidGenerationBridge(
         // WebView and UI state can only be touched on Android's main thread.
         mainHandler.post {
             onGeneratingChanged(active)
-            NodeService.setGenerationActive(appContext,active)
+            NodeService.setGenerationActive(appContext, active, source = "webview", completed = !active)
         }
     }
 }

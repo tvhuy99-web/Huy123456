@@ -1387,6 +1387,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         activityResumed = false
+        NodeService.setAppForeground(applicationContext, false)
         AiStudioOpenAiBridge.onPause()
         val keepAlive = backgroundGenerationActive || AiStudioOpenAiBridge.isGenerating()
         if (keepAlive) {
@@ -1412,6 +1413,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        NodeService.setAppForeground(applicationContext, true)
         AiStudioOpenAiBridge.onResume()
         webView.onResume()
         webViewSuspended = false
@@ -1419,7 +1421,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainScope.cancel()
-        NodeService.setGenerationActive(applicationContext, false)
+        NodeService.setGenerationActive(applicationContext, false, source = "all", completed = false)
         AiStudioOpenAiBridge.onDestroy(this)
         speechBridge?.shutdown()
         webView.destroy()

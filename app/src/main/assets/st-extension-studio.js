@@ -61,16 +61,19 @@
     filterSelect.id = 'st-ex-filter';
     filterSelect.setAttribute('aria-label', 'Lọc tiện ích');
     const filterOptions = {
-        all: make('option', 'Tất cả'),
-        enabled: make('option', 'Đang bật'),
-        disabled: make('option', 'Đang tắt'),
-        thirdParty: make('option', 'Cài thêm'),
+        settings: make('option', 'Cài đặt tiện ích'),
+        all: make('option', 'Quản lý: Tất cả'),
+        enabled: make('option', 'Quản lý: Đang bật'),
+        disabled: make('option', 'Quản lý: Đang tắt'),
+        thirdParty: make('option', 'Quản lý: Cài thêm'),
     };
+    filterOptions.settings.value = 'settings';
     filterOptions.all.value = 'all';
     filterOptions.enabled.value = 'enabled';
     filterOptions.disabled.value = 'disabled';
     filterOptions.thirdParty.value = 'third-party';
     filterSelect.append(
+        filterOptions.settings,
         filterOptions.all,
         filterOptions.enabled,
         filterOptions.disabled,
@@ -130,7 +133,7 @@
     let currentEntry = null;
     let dataSignature = '';
     let filterText = '';
-    let filterMode = 'all';
+    let filterMode = 'settings';
 
     function hideDocLinks(root) {
         if (!root) return;
@@ -154,7 +157,7 @@
         if (style.display === 'none') toggle.click();
     }
 
-    function mode(modeName, config = null, entry = null) {
+    function mode(modeName, config = null, entry = null, customTitle = '') {
         currentMode = modeName;
         panel.classList.remove('st-ex-detail', 'st-ex-all', 'st-ex-extras');
         for (const column of columns) column.classList.remove('st-ex-visible-column');
@@ -171,7 +174,7 @@
             }
             hideDocLinks(config);
             expandPrimaryDrawer(config);
-            setText(detailTitle, entry ? displayName(entry.name, entry.manifest) : 'Cài đặt tiện ích');
+            setText(detailTitle, customTitle || (entry ? displayName(entry.name, entry.manifest) : 'Cài đặt tiện ích'));
             setHidden(detailMenuButton, !entry);
         } else if (modeName === 'all') {
             panel.classList.add('st-ex-all');
@@ -231,65 +234,72 @@
             .replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
     }
 
-    const EXTENSION_ALIASES = {
-        jsslashrunner: ['tavernhelper', 'jsslashrunner', '酒馆助手', '酒館助手', 'thsettings'],
-        stprompttemplate: ['ejs', 'prompttemplate', 'stprompttemplate', '提示词模板', '提示詞模板'],
-        sillytavernworldinfoinfo: ['worldinfoinfo', 'worldinfo', 'wii', 'worldinfoinfo'],
-        guidedgenerationsextension: ['guidedgenerations', 'guidedgeneration', 'guided'],
-        cardstudiomemory: ['cardstudiomemory', 'csmemory', 'trinho', 'ngucanh'],
-    };
+    function extractPanelTitle(node, fallbackIndex) {
+        const headingEl = node.querySelector(
+            ':scope > .inline-drawer > .inline-drawer-toggle .inline-drawer-header, '
+            + ':scope > .inline-drawer-toggle .inline-drawer-header, '
+            + '.inline-drawer-header, h2, h3, h4, summary, .standoutHeader, b, strong'
+        );
+        if (headingEl) {
+            const clone = headingEl.cloneNode(true);
+            clone.querySelectorAll('i, svg, button, input, .inline-drawer-icon, .fa, .fa-solid, .fa-regular, .fa-brands').forEach(el => el.remove());
+            const text = clean(clone.textContent).replace(/\s+/g, ' ');
+            if (text) return text;
+        }
+        const rawId = clean(node.id).replace(/(_container|_settings|_block|_drawer|_panel)$/i, '').replace(/[_-]+/g, ' ');
+        return rawId || ('Cấu hình tiện ích #' + (fallbackIndex + 1));
+    }
+
+    function scanDomSettingsPanels() {
+        const panels = [];
+        columns.forEach((column, colIdx) => {
+            Array.from(column.children).forEach((child, childIdx) => {
+                if (!child.children.length && !clean(child.textContent)) return;
+                const title = extractPanelTitle(child, panels.length);
+                const panelKey = clean(child.id) || ('dom-' + colIdx + '-' + childIdx + '-' + normalized(title).slice(0, 24));
+                panels.push({ node: child, title, panelKey });
+            });
+        });
+        return panels;
+    }
 
     function findSettings(name, manifest) {
         const pieces = name.split('/');
         const short = pieces[pieces.length - 1];
-        const shortNorm = normalized(short);
-        const rawKeys = [
+        const keys = new Set([
             normalized(name),
-            shortNorm,
+            normalized(short),
             normalized('third-party' + short),
             normalized(displayName(name, manifest)),
-            ...(EXTENSION_ALIASES[shortNorm] || []),
-        ].filter(k => k.length >= 2);
-        const keys = new Set(rawKeys);
+        ].filter(k => k.length >= 2));
 
-        const candidates = [];
-        for (const column of columns) {
-            for (const child of Array.from(column.children)) {
-                if (!child.children.length && !clean(child.textContent)) continue;
-                candidates.push(child);
-            }
-        }
-
-        const extractMeta = node => {
+        const panels = scanDomSettingsPanels();
+        const extractMeta = item => {
+            const node = item.node;
             const rawId = clean(node.id).replace(/(_container|_settings|_block|_drawer|_panel)$/i, '');
-            const idNorm = normalized(rawId);
-            const fullIdNorm = normalized(node.id);
-            const dataExt = normalized(node.dataset?.extension || node.dataset?.name || '');
-            const headingEl = node.querySelector(
-                ':scope > .inline-drawer > .inline-drawer-toggle .inline-drawer-header, '
-                + ':scope > .inline-drawer-toggle .inline-drawer-header, '
-                + '.inline-drawer-header, h2, h3, h4, summary, .standoutHeader, b, strong'
-            );
-            const headingNorm = headingEl ? normalized(headingEl.textContent) : '';
-            return { idNorm, fullIdNorm, dataExt, headingNorm };
+            return {
+                idNorm: normalized(rawId),
+                fullIdNorm: normalized(node.id),
+                dataExt: normalized(node.dataset?.extension || node.dataset?.name || ''),
+                headingNorm: normalized(item.title),
+            };
         };
 
-        for (const node of candidates) {
-            const { idNorm, fullIdNorm, dataExt, headingNorm } = extractMeta(node);
+        for (const item of panels) {
+            const { idNorm, fullIdNorm, dataExt, headingNorm } = extractMeta(item);
             if ((idNorm && keys.has(idNorm)) || (fullIdNorm && keys.has(fullIdNorm))
                 || (dataExt && keys.has(dataExt)) || (headingNorm && keys.has(headingNorm))) {
-                return node;
+                return item.node;
             }
         }
-
-        for (const node of candidates) {
-            const { idNorm, fullIdNorm, headingNorm } = extractMeta(node);
+        for (const item of panels) {
+            const { idNorm, fullIdNorm, headingNorm } = extractMeta(item);
             for (const key of keys) {
                 if (key.length < 3) continue;
                 if ((idNorm && (idNorm.includes(key) || key.includes(idNorm)))
                     || (fullIdNorm && fullIdNorm.includes(key))
                     || (headingNorm && (headingNorm.includes(key) || key.includes(headingNorm)))) {
-                    return node;
+                    return item.node;
                 }
             }
         }
@@ -403,9 +413,10 @@
     function showEntryMenu(name, manifest, focusTarget) {
         const external = name.startsWith('third-party');
         const disabled = Boolean(extensionApi?.extension_settings?.disabledExtensions?.includes(name));
+        const matchedConfig = !disabled ? findSettings(name, manifest) : null;
         const items = [];
-        if (!(currentMode === 'detail' && currentEntry?.name === name)) {
-            items.push({ label: 'Mở tiện ích', run: () => void enterExtension(name, manifest) });
+        if (matchedConfig && !(currentMode === 'detail' && currentEntry?.name === name)) {
+            items.push({ label: 'Mở cài đặt tiện ích', run: () => mode('detail', matchedConfig, { name, manifest }) });
         }
         items.push({
             label: disabled ? 'Bật tiện ích' : 'Tắt tiện ích',
@@ -426,16 +437,17 @@
         popup(displayName(name, manifest), items, focusTarget);
     }
 
-    async function enterExtension(name, manifest) {
-        const config = findSettings(name, manifest);
+    async function enterExtension(name, manifest, focusTarget = null) {
+        const disabled = Boolean(extensionApi?.extension_settings?.disabledExtensions?.includes(name));
+        const config = !disabled ? findSettings(name, manifest) : null;
         if (config) {
             mode('detail', config, { name, manifest });
         } else {
-            await nativeManage(name);
+            showEntryMenu(name, manifest, focusTarget);
         }
     }
 
-    function updateFilterCounts(names, disabledList) {
+    function updateFilterCounts(names, disabledList, domCount) {
         const disabledSet = new Set(disabledList);
         let enabledCount = 0;
         let disabledCount = 0;
@@ -445,10 +457,11 @@
             else enabledCount++;
             if (name.startsWith('third-party')) thirdPartyCount++;
         }
-        setText(filterOptions.all, `Tất cả (${names.length})`);
-        setText(filterOptions.enabled, `Đang bật (${enabledCount})`);
-        setText(filterOptions.disabled, `Đang tắt (${disabledCount})`);
-        setText(filterOptions.thirdParty, `Cài thêm (${thirdPartyCount})`);
+        setText(filterOptions.settings, `Cài đặt tiện ích (${domCount})`);
+        setText(filterOptions.all, `Quản lý: Tất cả (${names.length})`);
+        setText(filterOptions.enabled, `Quản lý: Đang bật (${enabledCount})`);
+        setText(filterOptions.disabled, `Quản lý: Đang tắt (${disabledCount})`);
+        setText(filterOptions.thirdParty, `Quản lý: Cài thêm (${thirdPartyCount})`);
     }
 
     function bindLongPress(target, onTrigger) {
@@ -501,11 +514,13 @@
 
     function render(force = false) {
         const module = extensionApi;
-        if (!module?.extensionNames?.length) return;
-        const names = module.extensionNames.slice();
-        const states = (module.extension_settings?.disabledExtensions || []).slice();
-        updateFilterCounts(names, states);
-        const signature = JSON.stringify([names, states, filterMode, filterText]);
+        const names = module?.extensionNames ? module.extensionNames.slice() : [];
+        const states = (module?.extension_settings?.disabledExtensions || []).slice();
+        const domPanels = scanDomSettingsPanels();
+        if (!names.length && !domPanels.length) return;
+        updateFilterCounts(names, states, domPanels.length);
+        const domSig = domPanels.map(item => item.panelKey + ':' + item.title);
+        const signature = JSON.stringify([names, states, domSig, filterMode, filterText]);
         if (!force && dataSignature === signature) return;
         dataSignature = signature;
 
@@ -513,6 +528,28 @@
         const fragment = document.createDocumentFragment();
         const words = normalized(filterText);
         let renderedCount = 0;
+
+        if (filterMode === 'settings') {
+            for (const item of domPanels) {
+                if (words && !normalized(item.title + ' ' + item.panelKey).includes(words)) continue;
+                const card = make('article', undefined, 'st-ex-card');
+                card.dataset.extensionName = item.panelKey;
+                const heading = make('h4');
+                const title = button(item.title, () => {
+                    mode('detail', item.node, null, item.title);
+                }, 'st-ex-entry-title');
+                title.setAttribute('aria-label', 'Mở cài đặt ' + item.title);
+                heading.append(title);
+                card.append(heading);
+                fragment.append(card);
+                renderedCount++;
+            }
+            if (!renderedCount) {
+                fragment.append(make('p', 'Không có bảng cài đặt tiện ích nào phù hợp.', 'st-ex-empty'));
+            }
+            list.replaceChildren(fragment);
+            return;
+        }
 
         for (const name of names) {
             const disabled = disabledSet.has(name);
@@ -548,7 +585,7 @@
                     title.dataset.longPressed = '0';
                     return;
                 }
-                void enterExtension(name, manifest);
+                void enterExtension(name, manifest, title);
             }, 'st-ex-entry-title');
             title.setAttribute('aria-label', label + (disabled ? ', đã tắt' : ''));
             title.setAttribute('aria-haspopup', 'menu');
@@ -610,12 +647,23 @@
         const syncKey = JSON.stringify([
             module.extensionNames?.length || 0,
             module.extension_settings?.disabledExtensions || [],
+            columns.map(c => c.children.length),
         ]);
         if (syncKey !== lastSyncKey) {
             lastSyncKey = syncKey;
             render();
         }
     };
+
+    let domRefreshTimer = 0;
+    const scheduleDomRefresh = () => {
+        clearTimeout(domRefreshTimer);
+        domRefreshTimer = setTimeout(() => render(), 150);
+    };
+    const columnsObserver = new MutationObserver(scheduleDomRefresh);
+    for (const column of columns) {
+        columnsObserver.observe(column, { childList: true });
+    }
 
     const visibilityObserver = new MutationObserver(refresh);
     visibilityObserver.observe(panel, { attributes: true, attributeFilter: ['class'] });
