@@ -6,6 +6,14 @@
     const EXT_KEY = 'card_studio_memory';
     const PROMPT_KEY = 'card_studio_memory';
     const TURN_RULE_KEY = 'card_studio_memory_turn_rule';
+    const PRESET_MEMORY_ID = 'card_studio_memory_context';
+    const PRESET_TURN_RULE_ID = 'card_studio_memory_turn_rule';
+    const PRESET_MEMORY_NAME = 'Card Studio Memory';
+    const PRESET_TURN_RULE_NAME = 'Card Studio Memory — Quy tắc tóm tắt theo lượt';
+
+    let openaiModule = null;
+    let openaiModulePromise = null;
+    let syncFromPresetBusy = false;
 
     const DEFAULT_TURN_SUMMARY_PROMPT =
         '<Tóm tắt ngắn>\n' +
@@ -165,6 +173,247 @@
         return '【Bộ nhớ dài hạn của cốt truyện】\n' + lines.join('\n\n');
     }
 
+    function parseMemoryPromptEdits(rawText, existingRecords) {
+        const text = clean(rawText).replace(/^【Bộ nhớ dài hạn của cốt truyện】\s*/u, '').trim();
+        if (!text) return [];
+        const re = /\[Mốc\s+(\d+)\]\s*\n?([\s\S]*?)(?=(?:\n\s*\[Mốc\s+\d+\])|$)/g;
+        const matches = [];
+        let m;
+        while ((m = re.exec(text)) !== null) {
+            const body = clean(m[2]);
+            if (body) matches.push({ num: Number(m[1]), text: body });
+        }
+        const prev = Array.isArray(existingRecords) ? existingRecords : [];
+        if (matches.length > 0) {
+            return matches.map((item, idx) => {
+                const base = prev[item.num - 1] || prev[idx] || {};
+                return {
+                    id: base.id || `csm_${Date.now()}_${idx}`,
+                    startIndex: Number.isInteger(base.startIndex) ? base.startIndex : null,
+                    endIndex: Number.isInteger(base.endIndex) ? base.endIndex : null,
+                    text: item.text,
+                    createdAt: base.createdAt || Date.now(),
+                };
+            });
+        }
+        const base0 = prev[0] || {};
+        return [{
+            id: base0.id || `csm_${Date.now()}_0`,
+            startIndex: Number.isInteger(base0.startIndex) ? base0.startIndex : null,
+            endIndex: Number.isInteger(base0.endIndex) ? base0.endIndex : null,
+            text,
+            createdAt: base0.createdAt || Date.now(),
+        }];
+    }
+
+    function safeModuleUrl(path) {
+        try {
+            if (!document.baseURI || document.baseURI === 'about:blank') return null;
+            return new URL(path, document.baseURI).href;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async function getOpenAIModule() {
+        if (openaiModule) return openaiModule;
+        if (!openaiModulePromise) {
+            const href = safeModuleUrl('scripts/openai.js');
+            if (!href) return null;
+            openaiModulePromise = import(href)
+                .then(mod => {
+                    openaiModule = mod || null;
+                    return openaiModule;
+                })
+                .catch(() => null);
+        }
+        return openaiModulePromise;
+    }
+
+    function getPromptOrderLists(pm) {
+        const lists = [];
+        const seen = new Set();
+        const pushList = (arr) => {
+            if (Array.isArray(arr) && !seen.has(arr)) {
+                seen.add(arr);
+                lists.push(arr);
+            }
+        };
+        try {
+            if (pm.activeCharacter && typeof pm.getPromptOrderForCharacter === 'function') {
+                pushList(pm.getPromptOrderForCharacter(pm.activeCharacter));
+            }
+        } catch (_) {}
+        if (Array.isArray(pm.serviceSettings?.prompt_order)) {
+            for (const group of pm.serviceSettings.prompt_order) {
+                if (Array.isArray(group?.order)) pushList(group.order);
+            }
+        }
+        return lists;
+    }
+
+    function ensureManagedPrompt(pm, spec) {
+        const prompts = pm.serviceSettings?.prompts;
+        if (!Array.isArray(prompts)) return false;
+        let changed = false;
+        let prompt = prompts.find(p => p && p.identifier === spec.identifier);
+        if (!prompt) {
+            prompt = {
+                identifier: spec.identifier,
+                name: spec.name,
+                system_prompt: true,
+                marker: false,
+                role: spec.role || 'system',
+                content: spec.content || '',
+                injection_position: spec.injection_position ?? 0,
+                injection_depth: spec.injection_depth ?? 4,
+                forbid_overrides: false,
+            };
+            prompts.push(prompt);
+            changed = true;
+        } else {
+            if (!prompt.system_prompt) { prompt.system_prompt = true; changed = true; }
+            if (prompt.marker) { prompt.marker = false; changed = true; }
+            if (!clean(prompt.name)) { prompt.name = spec.name; changed = true; }
+            if ((prompt.content || '') !== (spec.content || '')) {
+                prompt.content = spec.content || '';
+                changed = true;
+            }
+        }
+
+        const orderLists = getPromptOrderLists(pm);
+        for (const order of orderLists) {
+            const existing = order.find(item => item && item.identifier === spec.identifier);
+            if (!existing) {
+                const entry = { identifier: spec.identifier, enabled: Boolean(spec.defaultEnabled) };
+                if (spec.insertBefore) {
+                    const idx = order.findIndex(item => item && item.identifier === spec.insertBefore);
+                    if (idx >= 0) order.splice(idx, 0, entry);
+                    else order.push(entry);
+                } else {
+                    order.push(entry);
+                }
+                changed = true;
+            } else if (spec.forceDisable && existing.enabled) {
+                existing.enabled = false;
+                changed = true;
+            } else if (spec.forceEnable && !existing.enabled) {
+                existing.enabled = true;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    function removeManagedPrompt(pm, identifier) {
+        let changed = false;
+        const prompts = pm.serviceSettings?.prompts;
+        if (Array.isArray(prompts)) {
+            const before = prompts.length;
+            pm.serviceSettings.prompts = prompts.filter(p => !p || p.identifier !== identifier);
+            if (pm.serviceSettings.prompts.length !== before) changed = true;
+        }
+        if (Array.isArray(pm.serviceSettings?.prompt_order)) {
+            for (const group of pm.serviceSettings.prompt_order) {
+                if (!Array.isArray(group?.order)) continue;
+                const before = group.order.length;
+                group.order = group.order.filter(item => !item || item.identifier !== identifier);
+                if (group.order.length !== before) changed = true;
+            }
+        }
+        return changed;
+    }
+
+    async function syncManagedPresetPrompts(promptText, turnRuleText, isTurnMode, isEnabled, forceEnable = false) {
+        const mod = await getOpenAIModule();
+        const pm = mod?.promptManager;
+        if (!pm?.serviceSettings || !Array.isArray(pm.serviceSettings.prompts)) {
+            return false;
+        }
+        let changed = false;
+        changed = ensureManagedPrompt(pm, {
+            identifier: PRESET_MEMORY_ID,
+            name: PRESET_MEMORY_NAME,
+            role: 'system',
+            content: isEnabled ? promptText : '',
+            injection_position: 0,
+            injection_depth: 4,
+            insertBefore: 'chatHistory',
+            defaultEnabled: isEnabled,
+            forceDisable: !isEnabled,
+            forceEnable: Boolean(forceEnable && isEnabled),
+        }) || changed;
+
+        if (isEnabled && isTurnMode) {
+            changed = ensureManagedPrompt(pm, {
+                identifier: PRESET_TURN_RULE_ID,
+                name: PRESET_TURN_RULE_NAME,
+                role: 'system',
+                content: turnRuleText,
+                injection_position: 1,
+                injection_depth: 0,
+                insertBefore: null,
+                defaultEnabled: true,
+                forceDisable: false,
+            }) || changed;
+        } else {
+            changed = removeManagedPrompt(pm, PRESET_TURN_RULE_ID) || changed;
+        }
+
+        if (changed) {
+            try { pm.render?.(false); } catch (_) {}
+            try { pm.saveServiceSettings?.(); } catch (_) {}
+        }
+        return true;
+    }
+
+    async function syncFromPresetEdit(promptId) {
+        if (syncFromPresetBusy) return;
+        const mod = await getOpenAIModule();
+        const pm = mod?.promptManager;
+        const p = pm?.getPromptById?.(promptId);
+        if (!p) return;
+        syncFromPresetBusy = true;
+        try {
+            const s = getSettings();
+            if (promptId === PRESET_TURN_RULE_ID) {
+                const nextRule = String(p.content || '');
+                s.turn_summary_prompt = nextRule;
+                saveSettings();
+                const area = document.getElementById('csm_turn_prompt');
+                if (area && area.value !== nextRule) area.value = nextRule;
+            } else if (promptId === PRESET_MEMORY_ID) {
+                const ctx = getCtx();
+                const mem = getChatMemory();
+                const chat = ctx?.chat || [];
+                const turns = computeTurnWindows(chat);
+                const keep = clamp(s.turn_history_keep, 1, 100, 10);
+                const recentCutoffTurn = s.memory_mode === 'turn'
+                    ? Math.max(0, turns.length - keep)
+                    : turns.length;
+                const firstRecentMsgIndex = s.memory_mode === 'turn'
+                    ? (turns[recentCutoffTurn]?.start ?? chat.length)
+                    : chat.length;
+                const activeOld = [];
+                const recentKept = [];
+                for (const rec of mem.records) {
+                    const endIdx = Number.isInteger(rec.endIndex) ? rec.endIndex : -1;
+                    if (s.memory_mode === 'turn' && endIdx >= firstRecentMsgIndex) {
+                        recentKept.push(rec);
+                    } else {
+                        activeOld.push(rec);
+                    }
+                }
+                const parsed = parseMemoryPromptEdits(p.content || '', activeOld);
+                mem.records = [...parsed, ...recentKept];
+                await saveChatMemory();
+                refreshOpenModal();
+            }
+        } finally {
+            syncFromPresetBusy = false;
+        }
+    }
+
     function applyTurnTagHiding() {
         const s = getSettings();
         const ctx = getCtx();
@@ -180,7 +429,7 @@
         }
     }
 
-    async function applyVisibilityAndPrompt() {
+    async function applyVisibilityAndPrompt(opts = {}) {
         const ctx = getCtx();
         if (!ctx) return;
         const s = getSettings();
@@ -191,6 +440,7 @@
         if (!s.enabled) {
             ctx.setExtensionPrompt?.(PROMPT_KEY, '', 0, 0, false);
             ctx.setExtensionPrompt?.(TURN_RULE_KEY, '', 1, 0, false);
+            await syncManagedPresetPrompts('', '', false, false);
             return;
         }
 
@@ -240,14 +490,19 @@
         }
 
         const promptText = formatMemoryPrompt(activeRecords);
-        ctx.setExtensionPrompt?.(PROMPT_KEY, promptText, 0, 0, false);
-        if (s.memory_mode === 'turn') {
-            const tag = validTag(s.turn_summary_tag);
-            const rawTurnRule = clean(s.turn_summary_prompt) || DEFAULT_TURN_SUMMARY_PROMPT;
-            const turnRule = rawTurnRule.replace(/Tóm tắt ngắn/g, tag);
-            ctx.setExtensionPrompt?.(TURN_RULE_KEY, turnRule, 1, 0, false);
-        } else {
+        const isTurnMode = s.memory_mode === 'turn';
+        const tag = validTag(s.turn_summary_tag);
+        const rawTurnRule = clean(s.turn_summary_prompt) || DEFAULT_TURN_SUMMARY_PROMPT;
+        const turnRule = isTurnMode ? rawTurnRule.replace(/Tóm tắt ngắn/g, tag) : '';
+
+        const syncedToPreset = await syncManagedPresetPrompts(promptText, turnRule, isTurnMode, true, Boolean(opts.forceEnable));
+        if (syncedToPreset) {
+            // Clear legacy extension prompts so Prompt Manager owns injection with its own headings and position.
+            ctx.setExtensionPrompt?.(PROMPT_KEY, '', 0, 0, false);
             ctx.setExtensionPrompt?.(TURN_RULE_KEY, '', 1, 0, false);
+        } else {
+            ctx.setExtensionPrompt?.(PROMPT_KEY, promptText, 0, 0, false);
+            ctx.setExtensionPrompt?.(TURN_RULE_KEY, turnRule, 1, 0, false);
         }
         applyTurnTagHiding();
     }
@@ -917,7 +1172,7 @@
         enabledInput.addEventListener('change', () => {
             s.enabled = enabledInput.checked;
             saveSettings();
-            void applyVisibilityAndPrompt();
+            void applyVisibilityAndPrompt({ forceEnable: enabledInput.checked });
         });
         modeSel.addEventListener('change', () => {
             s.memory_mode = modeSel.value === 'turn' ? 'turn' : 'chunk';
@@ -1028,7 +1283,33 @@
             es.on(ev.CHARACTER_MESSAGE_RENDERED, () => {
                 applyTurnTagHiding();
             });
+            if (ev.OAI_PRESET_CHANGED_AFTER) {
+                es.on(ev.OAI_PRESET_CHANGED_AFTER, () => {
+                    setTimeout(() => { void applyVisibilityAndPrompt(); }, 120);
+                });
+            }
+            if (ev.SETTINGS_LOADED_AFTER) {
+                es.on(ev.SETTINGS_LOADED_AFTER, () => {
+                    setTimeout(() => { void applyVisibilityAndPrompt(); }, 120);
+                });
+            }
         }
+
+        const presetSelect = document.getElementById('settings_preset_openai');
+        if (presetSelect) {
+            presetSelect.addEventListener('change', () => {
+                setTimeout(() => { void applyVisibilityAndPrompt(); }, 150);
+            });
+        }
+
+        document.addEventListener('click', (event) => {
+            const saveBtn = event.target?.closest?.('#completion_prompt_manager_popup_entry_form_save');
+            if (!saveBtn) return;
+            const id = saveBtn.dataset?.pmPrompt;
+            if (id === PRESET_MEMORY_ID || id === PRESET_TURN_RULE_ID) {
+                setTimeout(() => { void syncFromPresetEdit(id); }, 0);
+            }
+        });
     }
 
     if (document.readyState === 'loading') {

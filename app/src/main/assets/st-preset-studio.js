@@ -14,6 +14,11 @@ const get = id => document.getElementById(id);
     window.__stPresetStudioInstalled = true;
     let api = null;
     const promptManager = () => api?.promptManager;
+    const PROTECTED_PROMPT_IDS = new Set([
+        'card_studio_memory_context',
+        'card_studio_memory_turn_rule',
+    ]);
+    const isDeletionAllowed = (pm, p) => !!p && !PROTECTED_PROMPT_IDS.has(p.identifier) && pm.isPromptDeletionAllowed(p);
     const entries = () => {
         const pm = promptManager();
         const list = pm?.activeCharacter ? pm.getPromptOrderForCharacter(pm.activeCharacter) : [];
@@ -124,7 +129,7 @@ const get = id => document.getElementById(id);
         const rows = entries().map(row => ({
             row,
             prompt: pm.getPromptById(row.identifier)
-        })).filter(item => item.prompt && pm.isPromptDeletionAllowed(item.prompt) &&
+        })).filter(item => item.prompt && isDeletionAllowed(pm, item.prompt) &&
             !(filter === 'on' && !item.row.enabled) &&
             !(filter === 'off' && item.row.enabled));
         if (!rows.length) {
@@ -308,7 +313,7 @@ const get = id => document.getElementById(id);
             { label:'Sao chép nội dung', disabled:!p.content,
                 run:() => navigator.clipboard.writeText(p.content || '').catch(console.error) },
             { label:'Thêm lời nhắc bên dưới', run:() => create(id) },
-            { label:'Xóa', disabled:!pm.isPromptDeletionAllowed(p), run:() => {
+            { label:'Xóa', disabled:!isDeletionAllowed(pm, p), run:() => {
                 if (!window.confirm('Xóa lời nhắc "' + p.name + '"?')) return;
                 for (const group of pm.serviceSettings.prompt_order || []) {
                     group.order = (group.order || []).filter(item => item.identifier !== id);

@@ -143,6 +143,8 @@
         chatHistory: 'Lịch sử trò chuyện',
         enhanceDefinitions: 'Enhance Definitions',
         authorsNote: 'Ghi chú tác giả (Author\'s Note)',
+        card_studio_memory_context: 'Card Studio Memory',
+        card_studio_memory_turn_rule: 'Card Studio Memory — Quy tắc tóm tắt theo lượt',
     };
 
     const entrySize = item => JSON.stringify(item).length + 1;
