@@ -1,14 +1,32 @@
 (() => {
     'use strict';
-    if (window.__stExtensionStudioInstalled) return;
+    if (window.__stExtensionStudioInstalled || window.__stExtensionStudioBooting) return;
+    window.__stExtensionStudioBooting = true;
     const byId = id => document.getElementById(id);
-    const panel = byId('rm_extensions_block');
-    const nativeManager = byId('extensions_details');
-    const nativeInstall = byId('third_party_extension_button');
-    const columns = [byId('extensions_settings'), byId('extensions_settings2')];
-    const header = panel?.querySelector('.extensions_block > .alignitemscenter.flex-container.wide100p');
-    if (!panel || !nativeManager || !nativeInstall || !header || columns.some(x => !x)) return;
-    window.__stExtensionStudioInstalled = true;
+
+    function findHeader(panel, nativeManager) {
+        return panel.querySelector('.extensions_block > .alignitemscenter.flex-container.wide100p')
+            || nativeManager.closest('.flex-container')
+            || panel.querySelector('.extensions_block > div')
+            || panel.firstElementChild;
+    }
+
+    function tryInstall() {
+        if (window.__stExtensionStudioInstalled) return true;
+        const panel = byId('rm_extensions_block');
+        const nativeManager = byId('extensions_details');
+        const nativeInstall = byId('third_party_extension_button');
+        const columns = [byId('extensions_settings'), byId('extensions_settings2')];
+        if (!panel || !nativeManager || !nativeInstall || columns.some(x => !x)) return false;
+        const header = findHeader(panel, nativeManager);
+        if (!header) return false;
+        window.__stExtensionStudioInstalled = true;
+        window.__stExtensionStudioBooting = false;
+        mountExtensionStudio(panel, nativeManager, nativeInstall, columns, header);
+        return true;
+    }
+
+    function mountExtensionStudio(panel, nativeManager, nativeInstall, columns, header) {
 
     const make = (tag, value, cls) => {
         const node = document.createElement(tag);
@@ -101,7 +119,9 @@
     const extrasRows = [
         panel.querySelector('.extensions_block > .alignitemscenter.flex-container.justifyCenter.wide100p'),
         panel.querySelector('.extensions_block > .alignitemsflexstart.flex-container.wide100p'),
-    ].filter(Boolean);
+        byId('extensions_url')?.closest('.flex-container'),
+        byId('extensions_autoconnect')?.closest('.flex-container'),
+    ].filter((row, idx, arr) => row && row !== header && arr.indexOf(row) === idx);
     for (const row of extrasRows) row.classList.add('st-ex-native-extras');
     panel.classList.add('st-ex-ready');
 
@@ -561,4 +581,15 @@
             clearInterval(refreshTimer);
         }
     }, 750);
+    }
+
+    if (!tryInstall()) {
+        let bootTries = 0;
+        const bootTimer = setInterval(() => {
+            if (tryInstall() || ++bootTries >= 60) {
+                clearInterval(bootTimer);
+                window.__stExtensionStudioBooting = false;
+            }
+        }, 300);
+    }
 })();

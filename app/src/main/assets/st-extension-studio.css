@@ -8,12 +8,9 @@ body.st-cs-mode-extensions #rm_extensions_block {
 #rm_extensions_block a.topRightInset {
     display: none !important;
 }
-#rm_extensions_block.st-ex-ready .extensions_block > .alignitemscenter.flex-container.wide100p
-  > #extensions_details,
-#rm_extensions_block.st-ex-ready .extensions_block > .alignitemscenter.flex-container.wide100p
-  > #third_party_extension_button,
-#rm_extensions_block.st-ex-ready .extensions_block > .alignitemscenter.flex-container.wide100p
-  > label[for="extensions_notify_updates"] {
+#rm_extensions_block.st-ex-ready #extensions_details,
+#rm_extensions_block.st-ex-ready #third_party_extension_button,
+#rm_extensions_block.st-ex-ready label[for="extensions_notify_updates"] {
     display: none !important;
 }
 #rm_extensions_block.st-ex-ready #st-extension-studio {
