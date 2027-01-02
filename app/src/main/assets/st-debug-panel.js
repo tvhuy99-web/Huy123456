@@ -43,6 +43,9 @@
     let liveNotice = null;
     let repaintTimer = null;
     let scriptModulePromise = null;
+    let extensionsModulePromise = null;
+    let worldInfoModulePromise = null;
+    let diagTimer = null;
 
     function safeUrl(input, base) {
         try {
@@ -58,6 +61,22 @@
             scriptModulePromise = href ? import(href) : Promise.reject(new Error('no-base-uri'));
         }
         return scriptModulePromise;
+    }
+
+    function getExtensionsModule() {
+        if (!extensionsModulePromise) {
+            const href = safeUrl('scripts/extensions.js', document.baseURI);
+            extensionsModulePromise = href ? import(href) : Promise.reject(new Error('no-base-uri'));
+        }
+        return extensionsModulePromise;
+    }
+
+    function getWorldInfoModule() {
+        if (!worldInfoModulePromise) {
+            const href = safeUrl('scripts/world-info.js', document.baseURI);
+            worldInfoModulePromise = href ? import(href) : Promise.reject(new Error('no-base-uri'));
+        }
+        return worldInfoModulePromise;
     }
 
     const node = (tag, title, className) => {
@@ -610,6 +629,8 @@
             const method = String(init?.method || (input && input.method) || 'GET').toUpperCase();
             const isGen = isGenerationUrl(urlStr);
             const isApi = urlStr.includes('/api/');
+            const resolvedUrl = safeUrl(urlStr, location.href);
+            const isExternal = Boolean(resolvedUrl && /^https?:\/\//i.test(resolvedUrl) && !resolvedUrl.startsWith(location.origin));
             const startedAt = Date.now();
             const reqId = 'req-' + startedAt + '-' + Math.random().toString(36).slice(2, 7);
 
@@ -676,19 +697,20 @@
                     });
                 }
 
-                if (isApi && response.status >= 400) {
+                if ((isApi || isExternal) && response.status >= 400) {
+                    const targetLabel = isExternal ? resolvedUrl : simplifySource(urlStr);
                     try {
                         const errClone = response.clone();
                         const errText = await errClone.text();
                         log(
                             'error',
                             'api',
-                            `${method} ${simplifySource(urlStr)} thất bại (HTTP ${response.status}): ${cut(errText, 400)}`,
-                            simplifySource(urlStr),
-                            { url: urlStr, method, httpStatus: response.status }
+                            `${method} ${targetLabel} thất bại (HTTP ${response.status}): ${cut(errText, 400)}`,
+                            targetLabel,
+                            { url: resolvedUrl || urlStr, method, httpStatus: response.status }
                         );
                     } catch (_) {
-                        log('error', 'api', `${method} ${simplifySource(urlStr)} thất bại (HTTP ${response.status})`, simplifySource(urlStr), { url: urlStr, method, httpStatus: response.status });
+                        log('error', 'api', `${method} ${targetLabel} thất bại (HTTP ${response.status})`, targetLabel, { url: resolvedUrl || urlStr, method, httpStatus: response.status });
                     }
                 }
 
@@ -745,12 +767,226 @@
                         durationMs,
                         message: error?.message || String(error || 'Lỗi mạng'),
                     });
-                } else if (isApi) {
-                    log('error', 'api', `${method} ${simplifySource(urlStr)} lỗi kết nối: ${error?.message || error}`, simplifySource(urlStr), { url: urlStr, method });
+                } else if (isApi || isExternal) {
+                    const targetLabel = isExternal ? resolvedUrl : simplifySource(urlStr);
+                    log('error', 'api', `${method} ${targetLabel} lỗi kết nối: ${error?.message || error}`, targetLabel, { url: resolvedUrl || urlStr, method });
                 }
                 throw error;
             }
         };
+    }
+
+    function withTimeout(promise, ms = 2000) {
+        return Promise.race([
+            promise,
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Quá thời gian ' + ms + 'ms')), ms)),
+        ]);
+    }
+
+    function summarizeJson(value, maxLen = 420) {
+        try {
+            return cut(JSON.stringify(value), maxLen);
+        } catch (_) {
+            return cut(String(value), maxLen);
+        }
+    }
+
+    function inspectStatData(container) {
+        if (!container || typeof container !== 'object') return 'không có';
+        const keys = Object.keys(container);
+        if (!keys.length) return 'rỗng ({})';
+        const sd = container.stat_data;
+        if (sd && typeof sd === 'object') {
+            return 'có stat_data (keys=' + Object.keys(sd).slice(0, 12).join(', ') + '; tổng ' + keys.length + ' biến)';
+        }
+        return 'không có stat_data (keys=' + keys.slice(0, 12).join(', ') + ')';
+    }
+
+    async function collectCardDiagnostics(options = {}) {
+        const lines = [];
+        const runProbe = Boolean(options.runProbe);
+        let mod = null;
+        let extMod = null;
+        let wiMod = null;
+        try { mod = await getScriptModule(); } catch (_) {}
+        try { extMod = await getExtensionsModule(); } catch (_) {}
+        try { wiMod = await getWorldInfoModule(); } catch (_) {}
+
+        const chid = mod?.this_chid;
+        const active = (chid != null && mod?.characters) ? mod.characters[chid] : null;
+        const cardExt = active?.data?.extensions || {};
+        const linkedWorld = String(cardExt.world || '');
+        const globalWorlds = Array.isArray(wiMod?.selected_world_info) ? wiMod.selected_world_info : [];
+
+        lines.push('--- CHẨN ĐOÁN THẺ NHÂN VẬT & SỔ TAY ---');
+        lines.push('Sổ tay gắn với thẻ (extensions.world): ' + (linkedWorld || '(Không có)'));
+        lines.push('Sổ tay đang bật toàn cục (selected_world_info): ' + (globalWorlds.length ? globalWorlds.join(', ') : '(Không có)'));
+
+        const thScripts = Array.isArray(cardExt.TavernHelper_scripts)
+            ? cardExt.TavernHelper_scripts
+            : (Array.isArray(cardExt.tavern_helper) ? cardExt.tavern_helper : []);
+        if (thScripts.length) {
+            const summary = thScripts.map((s, idx) => {
+                if (Array.isArray(s)) return '#' + idx + ':' + cut(s[0], 40);
+                const name = s?.name || s?.id || ('#' + idx);
+                const en = s?.enabled === false ? 'TẮT' : 'BẬT';
+                return `${name}[${en}]`;
+            }).join(', ');
+            lines.push(`Script TavernHelper trong thẻ (${thScripts.length}): ${summary}`);
+        } else {
+            lines.push('Script TavernHelper trong thẻ: (Không có)');
+        }
+        const regexCount = Array.isArray(cardExt.regex_scripts) ? cardExt.regex_scripts.length : 0;
+        lines.push('Regex scripts trong thẻ: ' + regexCount);
+
+        let sampleDisabledEntry = '';
+        let linkedBookLoaded = null;
+        if (linkedWorld && wiMod) {
+            const knownWorlds = Array.isArray(wiMod.world_names) ? wiMod.world_names : [];
+            const existsInList = knownWorlds.includes(linkedWorld);
+            lines.push(`Sổ tay "${linkedWorld}" có trong world_names: ${existsInList ? 'CÓ' : 'KHÔNG'} (tổng ${knownWorlds.length} sổ)`);
+            if (typeof wiMod.loadWorldInfo === 'function') {
+                try {
+                    const book = await wiMod.loadWorldInfo(linkedWorld);
+                    linkedBookLoaded = book;
+                    const entries = book && book.entries ? Object.values(book.entries) : [];
+                    const enabledEntries = entries.filter(e => !e?.disable);
+                    const constEntries = enabledEntries.filter(e => e?.constant);
+                    lines.push(`Mục trong "${linkedWorld}": tổng=${entries.length}, đang bật=${enabledEntries.length}, luôn bật(const)=${constEntries.length}`);
+                    const keyEntries = entries.filter(e => {
+                        const c = String(e?.comment || '');
+                        const body = String(e?.content || '');
+                        return /initvar/i.test(c) || /@@generate_|<%/.test(body);
+                    });
+                    if (keyEntries.length) {
+                        for (const ke of keyEntries.slice(0, 10)) {
+                            const c = ke?.comment || ('uid=' + ke?.uid);
+                            const st = ke?.disable ? 'TẮT' : 'BẬT';
+                            const co = ke?.constant ? 'const' : 'key';
+                            const hasEjs = /<%/.test(String(ke?.content || '')) ? 'EJS' : 'plain';
+                            lines.push(`  • Mục [${c}]: ${st}, ${co}, pos=${ke?.position ?? '?'}, depth=${ke?.depth ?? '?'}, order=${ke?.order ?? '?'}, ${hasEjs}, len=${String(ke?.content || '').length}`);
+                        }
+                    } else {
+                        lines.push('  • Không tìm thấy mục [InitVar] hoặc mục chứa @@generate_ / <% trong sổ tay.');
+                    }
+                    const disabledSample = entries.find(e => e?.disable && e?.comment && !/initvar/i.test(e.comment));
+                    if (disabledSample) sampleDisabledEntry = String(disabledSample.comment);
+                } catch (err) {
+                    lines.push('Lỗi đọc nội dung sổ tay: ' + cut(err?.message || err, 200));
+                }
+            }
+        }
+
+        lines.push('--- TIỆN ÍCH MỞ RỘNG (EXTENSIONS) ---');
+        const extSettings = extMod?.extension_settings || window.SillyTavern?.getContext?.()?.extensionSettings || {};
+        const disabledExt = Array.isArray(extSettings.disabledExtensions)
+            ? extSettings.disabledExtensions
+            : (Array.isArray(extMod?.disabled_extensions) ? extMod.disabled_extensions : []);
+        const allExtNames = Array.isArray(extMod?.extensionNames) ? extMod.extensionNames : [];
+        const focusRe = /slash|helper|prompt|template|ejs|world|memory|mvu|guided|tavern/i;
+        const matchedExt = allExtNames.filter(n => focusRe.test(String(n)));
+        lines.push(`Tiện ích liên quan đã nạp (${matchedExt.length}/${allExtNames.length}): ${matchedExt.length ? matchedExt.join(', ') : '(Không thấy trong extensionNames)'}`);
+        const matchedDisabled = disabledExt.filter(n => focusRe.test(String(n)));
+        lines.push(`Tiện ích liên quan đang bị tắt: ${matchedDisabled.length ? matchedDisabled.join(', ') : '(Không có)'}`);
+
+        lines.push('--- ST-PROMPT-TEMPLATE (EJS) ---');
+        const ejsGlobal = window.EjsTemplate;
+        lines.push('window.EjsTemplate: ' + (ejsGlobal ? 'ĐÃ NẠP (' + Object.keys(ejsGlobal).slice(0, 12).join(', ') + ')' : 'CHƯA NẠP (undefined)'));
+        if (ejsGlobal && typeof ejsGlobal.getFeatures === 'function') {
+            try {
+                lines.push('EjsTemplate.getFeatures(): ' + summarizeJson(ejsGlobal.getFeatures(), 600));
+            } catch (err) {
+                lines.push('Lỗi EjsTemplate.getFeatures(): ' + cut(err?.message || err, 160));
+            }
+        }
+        const ejsSettingKeys = Object.keys(extSettings).filter(k => /ejs|prompt.?template/i.test(k));
+        if (ejsSettingKeys.length) {
+            for (const k of ejsSettingKeys) {
+                lines.push(`extension_settings.${k}: ${summarizeJson(extSettings[k], 500)}`);
+            }
+        } else {
+            lines.push('extension_settings (ejs/prompt_template): (Không tìm thấy khóa cài đặt)');
+        }
+        if (runProbe && ejsGlobal && typeof ejsGlobal.evalTemplate === 'function') {
+            try {
+                const probe1 = await withTimeout(ejsGlobal.evalTemplate('<%- typeof getwi %>|<%- typeof getvar %>'), 2000);
+                lines.push('Kiểm thử trực tiếp evalTemplate(getwi|getvar): ' + cut(probe1, 120));
+            } catch (err) {
+                lines.push('Lỗi kiểm thử evalTemplate(getwi|getvar): ' + cut(err?.message || err, 260));
+            }
+            if (sampleDisabledEntry) {
+                const safeEntry = JSON.stringify(sampleDisabledEntry);
+                try {
+                    const probe2 = await withTimeout(ejsGlobal.evalTemplate(`<%- (await getwi(null, ${safeEntry}))?.length ?? "null" %>`), 2000);
+                    lines.push(`Kiểm thử getwi(null, ${safeEntry}): len=${cut(probe2, 80)}`);
+                } catch (err) {
+                    lines.push(`Lỗi kiểm thử getwi(null, ${safeEntry}): ${cut(err?.message || err, 260)}`);
+                }
+                if (linkedWorld) {
+                    const safeBook = JSON.stringify(linkedWorld);
+                    try {
+                        const probe3 = await withTimeout(ejsGlobal.evalTemplate(`<%- (await getwi(${safeBook}, ${safeEntry}))?.length ?? "null" %>`), 2000);
+                        lines.push(`Kiểm thử getwi(${safeBook}, ${safeEntry}): len=${cut(probe3, 80)}`);
+                    } catch (err) {
+                        lines.push(`Lỗi kiểm thử getwi(${safeBook}, ${safeEntry}): ${cut(err?.message || err, 260)}`);
+                    }
+                }
+            }
+        }
+
+        lines.push('--- TAVERNHELPER / JS-SLASH-RUNNER / MVU & BIẾN SỐ ---');
+        const thGlobal = window.TavernHelper;
+        const thVersion = typeof thGlobal?.getTavernHelperVersion === 'function' ? thGlobal.getTavernHelperVersion() : '';
+        lines.push('window.TavernHelper: ' + (thGlobal ? ('ĐÃ NẠP' + (thVersion ? ' v' + thVersion : '')) : 'CHƯA NẠP (undefined)'));
+        lines.push('window.Mvu / window.MVU: ' + (window.Mvu ? 'Mvu=ĐÃ NẠP' : 'Mvu=chưa') + ' | ' + (window.MVU ? 'MVU=ĐÃ NẠP' : 'MVU=chưa'));
+        const thSettingKeys = Object.keys(extSettings).filter(k => /tavern.?helper|slash|mvu/i.test(k));
+        for (const k of thSettingKeys) {
+            lines.push(`extension_settings.${k}: ${summarizeJson(extSettings[k], 420)}`);
+        }
+        const iframes = Array.from(document.querySelectorAll('iframe'));
+        if (iframes.length) {
+            const iframeDesc = iframes.slice(0, 8).map((f, i) => '#' + i + '(' + (f.id || f.name || f.className || 'no-id') + ', src=' + cut(f.getAttribute('src') || 'inline', 60) + ')').join('; ');
+            lines.push(`Iframe hiện có (${iframes.length}): ${iframeDesc}`);
+        } else {
+            lines.push('Iframe hiện có: 0 (chưa có sandbox script chạy)');
+        }
+        const chatMetaVars = mod?.chat_metadata?.variables;
+        lines.push('Biến cấp phiên (chat_metadata.variables): ' + inspectStatData(chatMetaVars));
+        const chatList = Array.isArray(mod?.chat) ? mod.chat : [];
+        if (chatList.length) {
+            const firstMsg = chatList[0];
+            const firstSwipe = Number(firstMsg?.swipe_id ?? 0);
+            const firstVars = Array.isArray(firstMsg?.variables) ? firstMsg.variables[firstSwipe] : firstMsg?.variables;
+            lines.push(`Biến tin nhắn #0 (swipe=${firstSwipe}): ${inspectStatData(firstVars)}`);
+            if (chatList.length > 1) {
+                const lastIdx = chatList.length - 1;
+                const lastMsg = chatList[lastIdx];
+                const lastSwipe = Number(lastMsg?.swipe_id ?? 0);
+                const lastVars = Array.isArray(lastMsg?.variables) ? lastMsg.variables[lastSwipe] : lastMsg?.variables;
+                lines.push(`Biến tin nhắn cuối #${lastIdx} (swipe=${lastSwipe}): ${inspectStatData(lastVars)}`);
+            }
+        } else {
+            lines.push('Biến tin nhắn: (Chưa có tin nhắn trong phiên)');
+        }
+
+        if (state.pendingWorldInfo.length) {
+            const wiNames = state.pendingWorldInfo.map(e => `[${e.world || '?'}] ${e.comment || ('uid=' + e.uid)} (pos=${e.position ?? '?'}, len=${e.content.length})`).join('; ');
+            lines.push(`Sổ tay kích hoạt gần nhất (${state.pendingWorldInfo.length}): ${cut(wiNames, 700)}`);
+        }
+
+        return lines;
+    }
+
+    function logCardDiagnostics(trigger, runProbe = false) {
+        collectCardDiagnostics({ runProbe }).then(lines => {
+            if (!lines.length) return;
+            const hasWarning = lines.some(l => /CHƯA NẠP|KHÔNG|Lỗi |không có stat_data|Iframe hiện có: 0/.test(l));
+            log(
+                hasWarning ? 'warn' : 'info',
+                'world_info',
+                `[Chẩn đoán ${trigger}]\n` + lines.join('\n')
+            );
+        }).catch(() => {});
     }
 
     function attachSillyTavernHooks() {
@@ -762,6 +998,7 @@
             if (types.GENERATION_STARTED) {
                 events.on(types.GENERATION_STARTED, () => {
                     markLatestTurn(Date.now(), 1500);
+                    logCardDiagnostics('BẮT ĐẦU TẠO PHẢN HỒI', true);
                 });
             }
 
@@ -774,10 +1011,18 @@
                             comment: e?.comment || '',
                             key: Array.isArray(e?.key) ? e.key : [],
                             constant: Boolean(e?.constant),
+                            position: e?.position,
+                            depth: e?.depth,
+                            order: e?.order,
                             content: String(e?.content || ''),
                         }));
                         if (entryList.length > 0) {
-                            log('info', 'world_info', `Kích hoạt ${entryList.length} mục Sổ tay Thế giới.`);
+                            const detail = state.pendingWorldInfo.map(e =>
+                                `[${e.world || '?'}] ${e.comment || ('uid=' + e.uid)} (pos=${e.position ?? '?'}, depth=${e.depth ?? '?'}, ${e.constant ? 'const' : 'key'}, ${e.content.length}c)`
+                            ).join('; ');
+                            log('info', 'world_info', `Kích hoạt ${entryList.length} mục Sổ tay Thế giới: ${cut(detail, 1400)}`);
+                        } else {
+                            log('warn', 'world_info', 'WORLD_INFO_ACTIVATED trả về 0 mục.');
                         }
                     }
                 });
@@ -797,6 +1042,8 @@
 
             if (types.CHAT_CHANGED) {
                 events.on(types.CHAT_CHANGED, () => {
+                    clearTimeout(diagTimer);
+                    diagTimer = setTimeout(() => logCardDiagnostics('ĐỔI PHIÊN CHAT', false), 600);
                 });
             }
         }).catch(() => {});
@@ -992,6 +1239,13 @@
         lines.push('Số lượt AI đã ghi nhận: ' + state.turns.length);
         lines.push('Số yêu cầu mạng đã ghi nhận: ' + state.networkLogs.length);
         lines.push('Tổng số lỗi Console: ' + combinedLogs().filter(x => x.level === 'error').length);
+        try {
+            const diagLines = await collectCardDiagnostics({ runProbe: true });
+            if (diagLines.length) {
+                lines.push('');
+                lines.push(...diagLines);
+            }
+        } catch (_) {}
         return lines.join('\n');
     }
 
