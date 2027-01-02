@@ -143,7 +143,9 @@
 
     function expandPrimaryDrawer(container) {
         if (!container) return;
-        const drawer = container.querySelector('.inline-drawer');
+        const drawer = container.classList.contains('inline-drawer')
+            ? container
+            : container.querySelector('.inline-drawer');
         if (!drawer) return;
         const content = drawer.querySelector(':scope > .inline-drawer-content');
         const toggle = drawer.querySelector(':scope > .inline-drawer-toggle');
@@ -156,7 +158,7 @@
         currentMode = modeName;
         panel.classList.remove('st-ex-detail', 'st-ex-all', 'st-ex-extras');
         for (const column of columns) column.classList.remove('st-ex-visible-column');
-        for (const node of panel.querySelectorAll('.extension_container.st-ex-selected')) {
+        for (const node of panel.querySelectorAll('.st-ex-selected')) {
             node.classList.remove('st-ex-selected');
         }
         currentConfig = config;
@@ -225,26 +227,70 @@
     }
 
     function normalized(value) {
-        return clean(value).toLowerCase().normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+        return clean(value).toLowerCase().normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
     }
+
+    const EXTENSION_ALIASES = {
+        jsslashrunner: ['tavernhelper', 'jsslashrunner', '酒馆助手', '酒館助手', 'thsettings'],
+        stprompttemplate: ['ejs', 'prompttemplate', 'stprompttemplate', '提示词模板', '提示詞模板'],
+        sillytavernworldinfoinfo: ['worldinfoinfo', 'worldinfo', 'wii', 'worldinfoinfo'],
+        guidedgenerationsextension: ['guidedgenerations', 'guidedgeneration', 'guided'],
+        cardstudiomemory: ['cardstudiomemory', 'csmemory', 'trinho', 'ngucanh'],
+    };
 
     function findSettings(name, manifest) {
         const pieces = name.split('/');
         const short = pieces[pieces.length - 1];
-        const keys = new Set([
+        const shortNorm = normalized(short);
+        const rawKeys = [
             normalized(name),
-            normalized(short),
+            shortNorm,
             normalized('third-party' + short),
             normalized(displayName(name, manifest)),
-        ]);
+            ...(EXTENSION_ALIASES[shortNorm] || []),
+        ].filter(k => k.length >= 2);
+        const keys = new Set(rawKeys);
+
+        const candidates = [];
         for (const column of columns) {
-            for (const container of column.querySelectorAll('.extension_container')) {
-                if (!container.children.length) continue;
-                const id = normalized(container.id.replace(/_container$/, ''));
-                if (keys.has(id)) return container;
-                const heading = container.querySelector('h2,h3,h4,summary,.standoutHeader');
-                if (heading && keys.has(normalized(heading.textContent))) return container;
+            for (const child of Array.from(column.children)) {
+                if (!child.children.length && !clean(child.textContent)) continue;
+                candidates.push(child);
+            }
+        }
+
+        const extractMeta = node => {
+            const rawId = clean(node.id).replace(/(_container|_settings|_block|_drawer|_panel)$/i, '');
+            const idNorm = normalized(rawId);
+            const fullIdNorm = normalized(node.id);
+            const dataExt = normalized(node.dataset?.extension || node.dataset?.name || '');
+            const headingEl = node.querySelector(
+                ':scope > .inline-drawer > .inline-drawer-toggle .inline-drawer-header, '
+                + ':scope > .inline-drawer-toggle .inline-drawer-header, '
+                + '.inline-drawer-header, h2, h3, h4, summary, .standoutHeader, b, strong'
+            );
+            const headingNorm = headingEl ? normalized(headingEl.textContent) : '';
+            return { idNorm, fullIdNorm, dataExt, headingNorm };
+        };
+
+        for (const node of candidates) {
+            const { idNorm, fullIdNorm, dataExt, headingNorm } = extractMeta(node);
+            if ((idNorm && keys.has(idNorm)) || (fullIdNorm && keys.has(fullIdNorm))
+                || (dataExt && keys.has(dataExt)) || (headingNorm && keys.has(headingNorm))) {
+                return node;
+            }
+        }
+
+        for (const node of candidates) {
+            const { idNorm, fullIdNorm, headingNorm } = extractMeta(node);
+            for (const key of keys) {
+                if (key.length < 3) continue;
+                if ((idNorm && (idNorm.includes(key) || key.includes(idNorm)))
+                    || (fullIdNorm && fullIdNorm.includes(key))
+                    || (headingNorm && (headingNorm.includes(key) || key.includes(headingNorm)))) {
+                    return node;
+                }
             }
         }
         return null;

@@ -173,8 +173,8 @@ body.st-cs-mode-extensions #rm_extensions_block {
     max-width: 100% !important;
     width: 100% !important;
 }
-#rm_extensions_block.st-ex-detail #extensions_settings > .extension_container:not(.st-ex-selected),
-#rm_extensions_block.st-ex-detail #extensions_settings2 > .extension_container:not(.st-ex-selected) {
+#rm_extensions_block.st-ex-detail #extensions_settings > :not(.st-ex-selected),
+#rm_extensions_block.st-ex-detail #extensions_settings2 > :not(.st-ex-selected) {
     display: none !important;
 }
 #rm_extensions_block.st-ex-ready .st-ex-native-extras,
