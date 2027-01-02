@@ -610,6 +610,10 @@ class CardStudioApiClient(private val rawBaseUrl: String) {
                 addObj(obj.optJSONObject(key))
             }
         }
+        items.sortWith(
+            compareByDescending<ChatSessionSummary> { it.lastMesDate.toLongOrNull() ?: 0L }
+                .thenByDescending { it.fileName }
+        )
         items
     }
 
@@ -633,12 +637,18 @@ class CardStudioApiClient(private val rawBaseUrl: String) {
     }
 
     suspend fun deleteCharacterChat(avatar: String, chatFileName: String): Unit = withContext(Dispatchers.IO) {
-        postJson(
+        val raw = postJson(
             "/api/chats/delete",
             JSONObject()
                 .put("avatar_url", avatar)
                 .put("chatfile", chatFileName)
-        )
+        ).trim()
+        if (raw.startsWith("{")) {
+            val obj = JSONObject(raw)
+            if (obj.optBoolean("error", false) || (obj.has("ok") && !obj.optBoolean("ok", true))) {
+                throw IOException("Máy chủ không thể xóa tệp phiên trò chuyện.")
+            }
+        }
     }
 
     suspend fun importCharacterChat(

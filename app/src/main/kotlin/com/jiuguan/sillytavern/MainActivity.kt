@@ -209,6 +209,11 @@ class MainActivity : AppCompatActivity() {
             onRequestImportChat = { launchNativeImport(NativeImportTarget.CHAT_HISTORY) },
             onOpenChat = { avatar, name, chatFileName, startNew, greetingIndex ->
                 openCharacterInChat(avatar, name, chatFileName, startNew, greetingIndex)
+            },
+            onChatDeleted = { avatar, deletedFileName ->
+                val avJson = JSONObject.quote(avatar)
+                val fileJson = JSONObject.quote(deletedFileName.orEmpty())
+                callBridge("window.__stCardStudioBridge?.closeChatIfMatching($avJson, $fileJson);")
             }
         )
     }

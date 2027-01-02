@@ -440,6 +440,32 @@
         }
     }
 
+    async function closeChatIfMatching(avatarFileName, deletedFileName) {
+        try {
+            const mod = await getScriptModule();
+            const chid = mod.this_chid;
+            const active = (chid != null && Array.isArray(mod.characters)) ? mod.characters[chid] : null;
+            if (!active || active.avatar !== avatarFileName) return false;
+            const deletedId = String(deletedFileName || '').trim().replace(/\.jsonl$/i, '');
+            const currentId = String(mod.getCurrentChatId?.() || active.chat || '').trim().replace(/\.jsonl$/i, '');
+            if (!deletedId || !currentId || deletedId === currentId) {
+                if (typeof mod.closeCurrentChat === 'function') {
+                    await mod.closeCurrentChat();
+                } else if (typeof mod.clearChat === 'function') {
+                    await mod.clearChat({ clearData: true });
+                }
+                if (typeof mod.getCharacters === 'function') {
+                    await mod.getCharacters();
+                }
+                await reportActiveCharacter();
+                return true;
+            }
+            return false;
+        } catch (_) {
+            return false;
+        }
+    }
+
     async function syncCharacters() {
         try {
             const mod = await getScriptModule();
@@ -1009,6 +1035,7 @@
     window.__stCardStudioBridge = {
         setMode,
         openCharacterChat,
+        closeChatIfMatching,
         syncCharacters,
         syncLorebooks,
         startNewChat,

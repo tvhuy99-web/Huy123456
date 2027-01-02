@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -32,7 +33,8 @@ class ChatLobbyController(
     private val api: CardStudioApiClient,
     private val scope: CoroutineScope,
     private val onRequestImportChat: () -> Unit,
-    private val onOpenChat: (avatar: String, name: String, chatFileName: String?, startNew: Boolean, greetingIndex: Int) -> Unit
+    private val onOpenChat: (avatar: String, name: String, chatFileName: String?, startNew: Boolean, greetingIndex: Int) -> Unit,
+    private val onChatDeleted: (avatar: String, deletedFileName: String?) -> Unit = { _, _ -> }
 ) {
 
     private data class CharacterLobbySession(
@@ -169,9 +171,19 @@ class ChatLobbyController(
             items.add("Xuất bản ghi trò chuyện (.jsonl)" to {
                 promptExportChat(ch, latest)
             })
-            items.add("Xóa cuộc trò chuyện gần nhất" to {
+            val deleteLatestLabel = if (session.chats.size > 1) {
+                "Xóa cuộc trò chuyện gần nhất (còn ${session.chats.size} phiên)"
+            } else {
+                "Xóa cuộc trò chuyện gần nhất"
+            }
+            items.add(deleteLatestLabel to {
                 confirmDeleteChat(ch, latest)
             })
+            if (session.chats.size > 1) {
+                items.add("Xóa tất cả phiên trò chuyện (${session.chats.size} phiên)" to {
+                    confirmDeleteAllChats(ch, session.chats)
+                })
+            }
         }
 
         AlertDialog.Builder(context)
@@ -315,8 +327,35 @@ class ChatLobbyController(
                 scope.launch {
                     loadingBar.visibility = View.VISIBLE
                     try {
+                        onChatDeleted(character.avatar, chat.fileName)
+                        delay(150)
                         api.deleteCharacterChat(character.avatar, chat.fileName)
                         Toast.makeText(context, "Đã xóa phiên trò chuyện.", Toast.LENGTH_SHORT).show()
+                        reloadLobby()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Lỗi xóa phiên: ${e.message}", Toast.LENGTH_LONG).show()
+                        loadingBar.visibility = View.GONE
+                    }
+                }
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun confirmDeleteAllChats(character: CharacterSummary, chats: List<ChatSessionSummary>) {
+        AlertDialog.Builder(context)
+            .setTitle("Xóa tất cả cuộc trò chuyện")
+            .setMessage("Xóa toàn bộ ${chats.size} phiên trò chuyện của ${character.name}? Hành động này không thể hoàn tác.")
+            .setPositiveButton("Xóa tất cả") { _, _ ->
+                scope.launch {
+                    loadingBar.visibility = View.VISIBLE
+                    try {
+                        onChatDeleted(character.avatar, null)
+                        delay(150)
+                        for (chat in chats) {
+                            api.deleteCharacterChat(character.avatar, chat.fileName)
+                        }
+                        Toast.makeText(context, "Đã xóa toàn bộ ${chats.size} phiên trò chuyện.", Toast.LENGTH_SHORT).show()
                         reloadLobby()
                     } catch (e: Exception) {
                         Toast.makeText(context, "Lỗi xóa phiên: ${e.message}", Toast.LENGTH_LONG).show()
