@@ -1148,9 +1148,12 @@
     }
 
     function attachSillyTavernHooks() {
-        import(new URL('scripts/openai.js', document.baseURI).href)
-            .then(m => { openaiModule = m; })
-            .catch(() => {});
+        const openaiHref = safeUrl('scripts/openai.js', document.baseURI);
+        if (openaiHref) {
+            import(openaiHref)
+                .then(m => { openaiModule = m; })
+                .catch(() => {});
+        }
 
         getScriptModule().then(mod => {
             const events = mod.eventSource;
