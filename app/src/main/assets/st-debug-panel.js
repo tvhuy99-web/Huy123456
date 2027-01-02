@@ -31,7 +31,11 @@
             network: false,
         },
         pendingWorldInfo: [],
+        lastWorldInfo: [],
+        lastWorldInfoAt: 0,
         pendingPromptMeta: null,
+        lastPromptMeta: null,
+        lastPromptMetaAt: 0,
         showStateBox: false,
         latestTurnStartedAt: 0,
         turnSequence: 0,
@@ -414,10 +418,77 @@
         return parts.length ? parts : [text];
     }
 
+    function normalizeSnippet(text) {
+        return String(text || '').replace(/\s+/g, ' ').trim();
+    }
+
+    function alignPromptMeta(sliced, rawMeta) {
+        const metaItems = Array.isArray(rawMeta)
+            ? rawMeta
+            : (Array.isArray(rawMeta?.items) ? rawMeta.items : []);
+        const presetPrompts = Array.isArray(rawMeta?.presetPrompts) ? rawMeta.presetPrompts : [];
+        if (!sliced.length) return [];
+
+        const matched = new Array(sliced.length).fill(null);
+        if (metaItems.length === sliced.length) {
+            for (let i = 0; i < sliced.length; i++) matched[i] = metaItems[i] || null;
+        } else if (metaItems.length > 0) {
+            const used = new Set();
+            const findInMeta = (text, role) => {
+                const norm = normalizeSnippet(text);
+                if (!norm) return null;
+                const head = norm.slice(0, 120);
+                for (let j = 0; j < metaItems.length; j++) {
+                    if (used.has(j)) continue;
+                    const m = metaItems[j];
+                    if (!m || !m.contentNorm) continue;
+                    if (m.role && role && m.role !== role) continue;
+                    if (m.contentNorm === norm || (head.length >= 24 && (m.contentNorm.startsWith(head) || norm.startsWith(m.contentNorm.slice(0, 120))))) {
+                        used.add(j);
+                        return m;
+                    }
+                }
+                return null;
+            };
+            sliced.forEach((msg, i) => {
+                const text = contentParts(msg?.content).text;
+                matched[i] = findInMeta(text, msg?.role || '');
+            });
+        }
+
+        if (presetPrompts.length > 0) {
+            sliced.forEach((msg, i) => {
+                const cur = matched[i];
+                if (cur?.name || cur?.isChatHistory) return;
+                const norm = normalizeSnippet(contentParts(msg?.content).text);
+                if (!norm || norm.length < 12) return;
+                const head = norm.slice(0, 100);
+                for (const pr of presetPrompts) {
+                    if (!pr.contentNorm || pr.contentNorm.length < 12) continue;
+                    if (pr.contentNorm === norm
+                        || (head.length >= 24 && (pr.contentNorm.startsWith(head) || norm.startsWith(pr.contentNorm.slice(0, 100))))) {
+                        matched[i] = {
+                            ...(cur || {}),
+                            identifier: cur?.identifier || pr.identifier || '',
+                            name: pr.name || '',
+                            role: cur?.role || pr.role || msg?.role || '',
+                            isChatHistory: false,
+                            injected: Boolean(cur?.injected || pr.injectionPosition === 1),
+                            injectionDepth: cur?.injectionDepth ?? (pr.injectionPosition === 1 ? pr.injectionDepth : null),
+                        };
+                        break;
+                    }
+                }
+            });
+        }
+        return matched;
+    }
+
     function normalizeRequest(detail) {
         const messages = Array.isArray(detail.messages) ? detail.messages : [];
         const activatedWI = Array.isArray(detail.worldInfo) ? detail.worldInfo : [];
-        const promptMeta = Array.isArray(detail.promptMeta) ? detail.promptMeta : [];
+        const sliced = messages.slice(0, 300);
+        const promptMeta = alignPromptMeta(sliced, detail.promptMeta);
         const sections = [];
         let remaining = MAX_PROMPT;
         const roles = {};
@@ -435,7 +506,6 @@
             });
         }
 
-        const sliced = messages.slice(0, 300);
         const hasMetaChatFlag = promptMeta.length === sliced.length && promptMeta.some(m => m && m.isChatHistory);
         let firstFallbackChat = -1;
         let lastFallbackChat = -1;
@@ -463,8 +533,8 @@
             remaining -= text.length;
             const metaItem = promptMeta[idx] || null;
             const inChat = hasMetaChatFlag
-                ? Boolean(metaItem?.isChatHistory)
-                : (firstFallbackChat >= 0 && idx >= firstFallbackChat && idx <= lastFallbackChat);
+                ? Boolean(metaItem?.isChatHistory || metaItem?.injected)
+                : (firstFallbackChat >= 0 && idx >= firstFallbackChat && (idx <= lastFallbackChat || Boolean(metaItem?.injected)));
             prepared.push({ message, idx, role, parsed, text, metaItem, inChat });
         });
 
@@ -510,10 +580,17 @@
                     const turnLabel = (roleName[p.role] || p.role) + ' #' + chatRoleCounts[p.role];
                     chatSubSections.push(turnLabel + '\n' + p.text);
                 } else {
-                    const depth = Math.max(0, totalTurns - seenTurns);
+                    const depth = (typeof p.metaItem?.injectionDepth === 'number' && p.metaItem.injectionDepth >= 0)
+                        ? p.metaItem.injectionDepth
+                        : Math.max(0, totalTurns - seenTurns);
                     if (!depthMap.has(depth)) depthMap.set(depth, []);
                     const pieces = splitDepthSubSections(p.text, activatedWI);
-                    depthMap.get(depth).push(...pieces);
+                    const depthTitle = p.metaItem?.name || inferPromptTitle(p.text);
+                    if (pieces.length === 1 && depthTitle && !pieces[0].startsWith(depthTitle)) {
+                        depthMap.get(depth).push(depthTitle + '\n' + pieces[0]);
+                    } else {
+                        depthMap.get(depth).push(...pieces);
+                    }
                 }
             }
 
@@ -604,14 +681,31 @@
         let turn = state.turns.find(entry => entry.id === detail.id);
         if (kind === 'request') {
             if (turn) return;
-            const wiSnapshot = state.pendingWorldInfo.slice();
+            const nowTs = Date.now();
+            const recentTurn = state.turns[0];
+            if (detail.id.startsWith('req-') && recentTurn && !recentTurn.id.startsWith('req-')
+                && (nowTs - recentTurn.timestamp) < 2500
+                && recentTurn._msgCount === (Array.isArray(detail.messages) ? detail.messages.length : 0)) {
+                return;
+            }
+            let wiSnapshot = state.pendingWorldInfo.slice();
             state.pendingWorldInfo = [];
-            const metaSnapshot = state.pendingPromptMeta;
+            if (!wiSnapshot.length && state.lastWorldInfo.length && (nowTs - state.lastWorldInfoAt) < 60000) {
+                wiSnapshot = state.lastWorldInfo.slice();
+            }
+            let metaSnapshot = state.pendingPromptMeta;
             state.pendingPromptMeta = null;
+            if (!metaSnapshot && openaiModule?.promptManager) {
+                metaSnapshot = buildPromptMetaFromManager(openaiModule.promptManager, detail.messages);
+            }
+            if (!metaSnapshot && state.lastPromptMeta && (nowTs - state.lastPromptMetaAt) < 60000) {
+                metaSnapshot = state.lastPromptMeta;
+            }
             turn = {
                 id: detail.id,
                 sequence: ++state.counter,
-                timestamp: Date.now(),
+                timestamp: nowTs,
+                _msgCount: Array.isArray(detail.messages) ? detail.messages.length : 0,
                 status: 'Đang gửi',
                 model: cut(detail.model, 80),
                 source: cut(detail.source, 70),
@@ -1108,14 +1202,21 @@
 
     let openaiModule = null;
     function buildPromptMetaFromManager(pm, chatArray) {
-        if (!pm?.messages?.collection || !Array.isArray(pm.messages.collection)) return null;
+        if (!pm) return null;
         const flat = [];
+        const resolvePromptObj = (id) => {
+            if (!id) return null;
+            try {
+                if (typeof pm.getPromptById === 'function') return pm.getPromptById(id);
+            } catch (_) {}
+            const list = pm.serviceSettings?.prompts;
+            if (Array.isArray(list)) return list.find(x => x && x.identifier === id) || null;
+            return null;
+        };
         const resolveName = (id) => {
             if (!id) return '';
-            try {
-                const p = typeof pm.getPromptById === 'function' ? pm.getPromptById(id) : null;
-                if (p?.name && String(p.name).trim()) return String(p.name).trim();
-            } catch (_) {}
+            const p = resolvePromptObj(id);
+            if (p?.name && String(p.name).trim()) return String(p.name).trim();
             return identifierName[id] || '';
         };
         const walkItem = (msg, parentId) => {
@@ -1128,23 +1229,47 @@
             if (!msg.content && !msg.tool_calls) return;
             const id = msg.identifier || '';
             const isChatHistory = parentId === 'chatHistory' || /^chatHistory-\d+$/i.test(id);
+            const promptObj = resolvePromptObj(id) || (parentId && parentId !== 'chatHistory' ? resolvePromptObj(parentId) : null);
             const name = isChatHistory
                 ? ''
                 : (resolveName(id) || (parentId && parentId !== 'chatHistory' ? resolveName(parentId) : ''));
+            const contentText = contentParts(msg.content).text;
+            const isInjected = Boolean(msg.injected || promptObj?.injection_position === 1);
+            const injectionDepth = (typeof msg.injection_depth === 'number')
+                ? msg.injection_depth
+                : (promptObj?.injection_position === 1 && typeof promptObj?.injection_depth === 'number'
+                    ? promptObj.injection_depth
+                    : null);
             flat.push({
                 identifier: id,
                 parentId: parentId || '',
                 name,
                 role: msg.role || '',
                 isChatHistory,
-                injected: Boolean(msg.injected),
+                injected: isInjected,
+                injectionDepth,
+                contentNorm: normalizeSnippet(contentText),
             });
         };
-        for (const item of pm.messages.collection) {
-            walkItem(item, '');
+        if (Array.isArray(pm.messages?.collection)) {
+            for (const item of pm.messages.collection) {
+                walkItem(item, '');
+            }
         }
-        if (Array.isArray(chatArray) && flat.length === chatArray.length) return flat;
-        return null;
+        const presetPrompts = Array.isArray(pm.serviceSettings?.prompts)
+            ? pm.serviceSettings.prompts
+                .filter(x => x && x.name && typeof x.content === 'string' && x.content.trim().length >= 8)
+                .map(x => ({
+                    identifier: x.identifier || '',
+                    name: String(x.name).trim(),
+                    role: x.role || 'system',
+                    injectionPosition: Number(x.injection_position || 0),
+                    injectionDepth: typeof x.injection_depth === 'number' ? x.injection_depth : null,
+                    contentNorm: normalizeSnippet(x.content),
+                }))
+            : [];
+        if (!flat.length && !presetPrompts.length) return null;
+        return { items: flat, presetPrompts };
     }
 
     function attachSillyTavernHooks() {
@@ -1170,7 +1295,7 @@
             if (types.WORLD_INFO_ACTIVATED) {
                 events.on(types.WORLD_INFO_ACTIVATED, entryList => {
                     if (Array.isArray(entryList)) {
-                        state.pendingWorldInfo = entryList.slice(0, 120).map(e => ({
+                        const mapped = entryList.slice(0, 120).map(e => ({
                             uid: e?.uid,
                             world: e?.world || '',
                             comment: e?.comment || '',
@@ -1181,12 +1306,18 @@
                             order: e?.order,
                             content: String(e?.content || ''),
                         }));
-                        if (entryList.length > 0) {
-                            const detail = state.pendingWorldInfo.map(e =>
+                        if (mapped.length > 0) {
+                            state.pendingWorldInfo = mapped;
+                            state.lastWorldInfo = mapped;
+                            state.lastWorldInfoAt = Date.now();
+                            const detail = mapped.map(e =>
                                 `[${e.world || '?'}] ${e.comment || ('uid=' + e.uid)} (pos=${e.position ?? '?'}, depth=${e.depth ?? '?'}, ${e.constant ? 'const' : 'key'}, ${e.content.length}c)`
                             ).join('; ');
-                            log('info', 'world_info', `Kích hoạt ${entryList.length} mục Sổ tay Thế giới: ${cut(detail, 1400)}`);
+                            log('info', 'world_info', `Kích hoạt ${mapped.length} mục Sổ tay Thế giới: ${cut(detail, 1400)}`);
                         } else {
+                            if (Date.now() - state.lastWorldInfoAt > 3000) {
+                                state.pendingWorldInfo = [];
+                            }
                             log('warn', 'world_info', 'WORLD_INFO_ACTIVATED trả về 0 mục.');
                         }
                     }
@@ -1197,13 +1328,17 @@
                 events.on(types.CHAT_COMPLETION_PROMPT_READY, eventData => {
                     if (eventData && Array.isArray(eventData.chat)) {
                         const fromManager = buildPromptMetaFromManager(openaiModule?.promptManager, eventData.chat);
-                        state.pendingPromptMeta = fromManager || eventData.chat.map(item => ({
+                        const meta = fromManager || eventData.chat.map(item => ({
                             identifier: item?.identifier || '',
                             name: item?.name || '',
                             role: item?.role || '',
                             isChatHistory: false,
                             injected: false,
+                            contentNorm: normalizeSnippet(contentParts(item?.content).text),
                         }));
+                        state.pendingPromptMeta = meta;
+                        state.lastPromptMeta = meta;
+                        state.lastPromptMetaAt = Date.now();
                     }
                 });
             }
